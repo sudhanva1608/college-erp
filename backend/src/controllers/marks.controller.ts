@@ -7,6 +7,39 @@ import * as fs from 'fs';
 import * as path from 'path';
 import multer from 'multer';
 import { parseExcel, parseWord, parsePDF } from '../utils/fileParser';
+import { programFromLegacyDepartment, sectionMatchesProgram } from '../constants/program';
+
+interface SupervisorAuthResult {
+  isAuthorizedSupervisor: boolean;
+  errorStatus?: number;
+  errorMessage?: string;
+}
+
+const checkSupervisorAccess = (req: AuthRequest, classGroup: string): SupervisorAuthResult => {
+  const role = req.user?.role;
+  if (role === 'dean' || role === 'principal') {
+    return { isAuthorizedSupervisor: true };
+  }
+  if (role === 'hod') {
+    const hodProgram = programFromLegacyDepartment(req.user?.department);
+    if (!hodProgram) {
+      return {
+        isAuthorizedSupervisor: false,
+        errorStatus: 403,
+        errorMessage: 'HOD lacks a valid department assignment',
+      };
+    }
+    if (!sectionMatchesProgram(hodProgram, classGroup)) {
+      return {
+        isAuthorizedSupervisor: false,
+        errorStatus: 403,
+        errorMessage: `Forbidden: HOD can only access classes for their own department (${hodProgram})`,
+      };
+    }
+    return { isAuthorizedSupervisor: true };
+  }
+  return { isAuthorizedSupervisor: false };
+};
 
 // Configure multer for file upload (reuse similar config as backlog controller)
 const storage = multer.diskStorage({
@@ -520,12 +553,20 @@ export const getTeacherMarks = async (req: AuthRequest, res: Response) => {
 
     if (!classGroup) return res.status(400).json({ error: 'Class group is required' });
 
+    const supervisorAuth = checkSupervisorAccess(req, classGroup);
+    if (supervisorAuth.errorMessage) {
+      return res.status(supervisorAuth.errorStatus!).json({ error: supervisorAuth.errorMessage });
+    }
+    const isSupervisor = supervisorAuth.isAuthorizedSupervisor;
+
     const timetableSlot = await prisma.timetableSlot.findFirst({
       where: {
         subjectCode,
         classGroup,
         semesterId: activeSem.id,
-        OR: [{ teacherId: req.user?.email ?? '' }, { coTeacherId: req.user?.email ?? '' }],
+        ...(isSupervisor ? {} : {
+          OR: [{ teacherId: req.user?.email ?? '' }, { coTeacherId: req.user?.email ?? '' }],
+        }),
       },
     });
     if (!timetableSlot) return res.status(404).json({ error: 'No matching faculty timetable slot found for this class' });
@@ -570,6 +611,7 @@ export const getTeacherMarks = async (req: AuthRequest, res: Response) => {
     const studentMarksList = students.map((stud) => ({
       roll: stud.id,
       name: stud.name,
+      usn: stud.email ? stud.email.toUpperCase() : null,
       score: marksMap[stud.id] !== undefined ? marksMap[stud.id] : null,
     }));
 
@@ -604,57 +646,57 @@ export const exportTeacherMarks = async (req: AuthRequest, res: Response) => {
       return res.status(400).json({ error: 'No active semester found' });
     }
 
-    // Find the assignment for this subject and teacher in the active semester to get classGroup
-    const assignmentForSlot = await prisma.subjectSectionAssignment.findFirst({
-      where: {
-        subject: {
-          code: subjectCode
-        },
-        OR: [
-          { theoryFacultyId: teacherId },
-          { labFacultyId: teacherId }
-        ]
-      },
-      include: {
-        subject: { select: { code: true, name: true, type: true } }
-      }
-    });
-
-    if (!assignmentForSlot) {
-      return res.status(404).json({ error: 'Subject section assignment not found for this teacher and subject' });
+    const classGroup = String(req.query.classGroup || '');
+    if (!classGroup) {
+      return res.status(400).json({ error: 'Class group is required' });
     }
 
-    // Find the timetable slot for this assignment in the active semester to get classGroup
-    const slot = await prisma.timetableSlot.findFirst({
-      where: {
-        assignmentId: assignmentForSlot.id,
-        semesterId: activeSem.id,
-      },
-      select: { classGroup: true }
-    });
-
-    if (!slot) {
-      return res.status(404).json({ error: 'No timetable slot found for this subject and semester' });
+    const supervisorAuth = checkSupervisorAccess(req, classGroup);
+    if (supervisorAuth.errorMessage) {
+      return res.status(supervisorAuth.errorStatus!).json({ error: supervisorAuth.errorMessage });
     }
-    const classGroup = slot.classGroup;
+    const isSupervisor = supervisorAuth.isAuthorizedSupervisor;
 
-    // Get the assignment (SubjectSectionAssignment) for this subject and classGroup
+    // Resolve the subject-section assignment using the requested subjectCode and classGroup
     const targetAssignment = await prisma.subjectSectionAssignment.findFirst({
       where: {
         subject: {
-          code: subjectCode
+          code: subjectCode,
         },
-        classGroup
+        classGroup,
+        ...(isSupervisor ? {} : {
+          OR: [
+            { theoryFacultyId: teacherId },
+            { labFacultyId: teacherId },
+          ],
+        }),
       },
       include: {
-        subject: { select: { code: true, name: true } },
+        subject: { select: { code: true, name: true, type: true } },
         theoryFaculty: { select: { name: true } },
-        labFaculty: { select: { name: true } }
-      }
+        labFaculty: { select: { name: true } },
+      },
     });
 
     if (!targetAssignment) {
       return res.status(404).json({ error: 'Subject section assignment not found' });
+    }
+
+    // Verify that the relevant timetable slot belongs to the requested classGroup and active semester
+    const slot = await prisma.timetableSlot.findFirst({
+      where: {
+        classGroup,
+        semesterId: activeSem.id,
+        OR: [
+          { subjectCode },
+          { assignmentId: targetAssignment.id },
+        ],
+      },
+      select: { classGroup: true },
+    });
+
+    if (!slot) {
+      return res.status(404).json({ error: 'No timetable slot found for this subject and semester' });
     }
 
     const targetSemesterNumber = inferStudentSemesterNumber(subjectCode);
@@ -666,7 +708,7 @@ export const exportTeacherMarks = async (req: AuthRequest, res: Response) => {
           ...(targetSemesterNumber ? { semesterNumber: targetSemesterNumber } : {}),
           student: { is: { role: 'student' } },
         },
-        select: { student: { select: { id: true, name: true } } },
+        select: { student: { select: { id: true, name: true, email: true } } },
         orderBy: { studentId: 'asc' },
       }).then((enrollments) => enrollments.map(({ student }) => student)),
       prisma.mark.findMany({
@@ -712,7 +754,7 @@ export const exportTeacherMarks = async (req: AuthRequest, res: Response) => {
       columns.forEach(column => doc.text(column.label, column.x + 8, top + 7, { width: column.width - 16 }));
       doc.y = top + rowHeight;
     };
-    const drawRow = (student: { id: string; name: string }, score: number | null) => {
+    const drawRow = (student: { id: string; name: string; email: string | null }, score: number | null) => {
       if (doc.y + rowHeight > doc.page.height - 48) {
         doc.addPage();
         drawHeader();
@@ -723,7 +765,8 @@ export const exportTeacherMarks = async (req: AuthRequest, res: Response) => {
         doc.save().fillColor('#eff6ff').rect(48, top, 500, rowHeight).fill().restore();
       }
       doc.font('Helvetica').fontSize(10).fillColor('#111827');
-      doc.text(student.id, 56, top + 7, { width: 134, ellipsis: true });
+      const studentUsn = student.email ? student.email.toUpperCase() : '—';
+      doc.text(studentUsn, 56, top + 7, { width: 134, ellipsis: true });
       doc.text(student.name, 206, top + 7, { width: 244, ellipsis: true });
       doc.text(score === null ? '—' : String(score), 466, top + 7, { width: 74, align: 'right' });
       doc.y = top + rowHeight;
@@ -758,12 +801,19 @@ export const saveTeacherMarks = async (req: AuthRequest, res: Response) => {
 
     if (!classGroup) return res.status(400).json({ error: 'Class group is required' });
 
+    const supervisorAuth = checkSupervisorAccess(req, classGroup);
+    if (supervisorAuth.errorMessage) {
+      return res.status(supervisorAuth.errorStatus!).json({ error: supervisorAuth.errorMessage });
+    }
+    const isSupervisor = supervisorAuth.isAuthorizedSupervisor;
     const timetableSlot = await prisma.timetableSlot.findFirst({
       where: {
         subjectCode,
         classGroup,
         semesterId: activeSem.id,
-        OR: [{ teacherId: req.user?.email ?? '' }, { coTeacherId: req.user?.email ?? '' }],
+        ...(isSupervisor ? {} : {
+          OR: [{ teacherId: req.user?.email ?? '' }, { coTeacherId: req.user?.email ?? '' }],
+        }),
       },
     });
     if (!timetableSlot) return res.status(404).json({ error: 'No matching faculty timetable slot found for this class' });
@@ -780,6 +830,28 @@ export const saveTeacherMarks = async (req: AuthRequest, res: Response) => {
 
     if (!targetAssignment) {
       return res.status(404).json({ error: 'Subject section assignment not found' });
+    }
+
+    const targetSemesterNumber = inferStudentSemesterNumber(subjectCode);
+    const eligibleEnrollments = await prisma.studentEnrollment.findMany({
+      where: {
+        semesterId: activeSem.id,
+        classGroup,
+        ...(targetSemesterNumber ? { semesterNumber: targetSemesterNumber } : {}),
+        student: { is: { role: 'student' } },
+      },
+      select: { studentId: true },
+    });
+
+    const eligibleStudentIds = new Set(eligibleEnrollments.map((e) => e.studentId));
+    const ineligibleRecord = records.find(
+      (rec: { studentId: string }) => !eligibleStudentIds.has(rec.studentId)
+    );
+
+    if (ineligibleRecord) {
+      return res.status(400).json({
+        error: `Student ${ineligibleRecord.studentId} is not enrolled in class group ${classGroup} for this semester`,
+      });
     }
 
     // Bulk upsert using transaction
