@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import prisma from '../../prisma/client';
-import { getStudentTimetable } from '../timetable.controller';
+import { getStudentTimetable, getTeacherSubjects } from '../timetable.controller';
 import { AuthRequest } from '../../types';
 
 test('getStudentTimetable regression: filters strictly by studentSemesterNumber', async (t) => {
@@ -225,5 +225,233 @@ test('getStudentTimetable validation: returns 400 when enrollment.semesterNumber
       `prisma.timetableSlot.findMany must not be called when semesterNumber=${invalidSem}`
     );
   }
+});
+
+test('getTeacherSubjects: HOD subject listings exclude other departments', async (t) => {
+  const originalFindMany = prisma.timetableSlot.findMany;
+
+  t.after(() => {
+    prisma.timetableSlot.findMany = originalFindMany;
+  });
+
+  const mockSlots = [
+    {
+      id: 'slot-cse',
+      semesterId: 'active-sem-uuid',
+      classGroup: 'CSE-A',
+      subjectCode: 'BCS501',
+      assignment: { subject: { code: 'BCS501', name: 'Software Engineering', type: 'THEORY' } },
+    },
+    {
+      id: 'slot-ise',
+      semesterId: 'active-sem-uuid',
+      classGroup: 'ISE-A',
+      subjectCode: 'BIS501',
+      assignment: { subject: { code: 'BIS501', name: 'Information Security', type: 'THEORY' } },
+    },
+    {
+      id: 'slot-ece',
+      semesterId: 'active-sem-uuid',
+      classGroup: 'ECE',
+      subjectCode: 'BEC501',
+      assignment: { subject: { code: 'BEC501', name: 'Digital Communication', type: 'THEORY' } },
+    },
+  ];
+
+  prisma.timetableSlot.findMany = (async () => mockSlots) as any;
+
+  const req = {
+    user: {
+      id: 'hod-cse-uuid',
+      email: 'hod_cse@college.edu',
+      role: 'hod',
+      department: 'CSE',
+    },
+  } as unknown as AuthRequest;
+
+  let statusCode = 200;
+  let jsonResponse: any = null;
+  const res = {
+    status: (code: number) => {
+      statusCode = code;
+      return res;
+    },
+    json: (body: any) => {
+      jsonResponse = body;
+      return res;
+    },
+  } as any;
+
+  await getTeacherSubjects(req, res);
+
+  assert.strictEqual(statusCode, 200);
+  assert.ok(Array.isArray(jsonResponse));
+  assert.strictEqual(jsonResponse.length, 1);
+  assert.strictEqual(jsonResponse[0].code, 'BCS501');
+  assert.strictEqual(jsonResponse[0].classGroup, 'CSE-A');
+});
+
+test('getTeacherSubjects: HOD with missing or invalid department fails closed (403)', async (t) => {
+  const originalFindMany = prisma.timetableSlot.findMany;
+
+  t.after(() => {
+    prisma.timetableSlot.findMany = originalFindMany;
+  });
+
+  let findManyCalled = false;
+  prisma.timetableSlot.findMany = (async () => {
+    findManyCalled = true;
+    return [];
+  }) as any;
+
+  const invalidDepts = [null, undefined, '', 'UNKNOWN_DEPARTMENT'];
+
+  for (const dept of invalidDepts) {
+    findManyCalled = false;
+    const req = {
+      user: {
+        id: 'hod-uuid',
+        email: 'hod@college.edu',
+        role: 'hod',
+        department: dept as any,
+      },
+    } as unknown as AuthRequest;
+
+    let statusCode = 200;
+    let jsonResponse: any = null;
+    const res = {
+      status: (code: number) => {
+        statusCode = code;
+        return res;
+      },
+      json: (body: any) => {
+        jsonResponse = body;
+        return res;
+      },
+    } as any;
+
+    await getTeacherSubjects(req, res);
+
+    assert.strictEqual(statusCode, 403, `Expected status 403 for department=${dept}`);
+    assert.deepStrictEqual(jsonResponse, { error: 'HOD lacks a valid department assignment' });
+    assert.strictEqual(findManyCalled, false, 'findMany must not be called when HOD department is invalid');
+  }
+});
+
+test('getTeacherSubjects: dean and principal retain institution-wide access', async (t) => {
+  const originalFindMany = prisma.timetableSlot.findMany;
+
+  t.after(() => {
+    prisma.timetableSlot.findMany = originalFindMany;
+  });
+
+  const mockSlots = [
+    {
+      id: 'slot-cse',
+      semesterId: 'active-sem-uuid',
+      classGroup: 'CSE-A',
+      subjectCode: 'BCS501',
+      assignment: { subject: { code: 'BCS501', name: 'Software Engineering', type: 'THEORY' } },
+    },
+    {
+      id: 'slot-ise',
+      semesterId: 'active-sem-uuid',
+      classGroup: 'ISE-A',
+      subjectCode: 'BIS501',
+      assignment: { subject: { code: 'BIS501', name: 'Information Security', type: 'THEORY' } },
+    },
+  ];
+
+  prisma.timetableSlot.findMany = (async (args: any) => {
+    assert.strictEqual(args.where.OR, undefined, 'Institution-wide supervisors must not filter by teacherId');
+    return mockSlots;
+  }) as any;
+
+  for (const role of ['dean', 'principal']) {
+    const req = {
+      user: {
+        id: `${role}-uuid`,
+        email: `${role}@college.edu`,
+        role,
+      },
+    } as unknown as AuthRequest;
+
+    let statusCode = 200;
+    let jsonResponse: any = null;
+    const res = {
+      status: (code: number) => {
+        statusCode = code;
+        return res;
+      },
+      json: (body: any) => {
+        jsonResponse = body;
+        return res;
+      },
+    } as any;
+
+    await getTeacherSubjects(req, res);
+
+    assert.strictEqual(statusCode, 200);
+    assert.ok(Array.isArray(jsonResponse));
+    assert.strictEqual(jsonResponse.length, 2, `${role} must receive subjects from all departments`);
+  }
+});
+
+test('getTeacherSubjects: ordinary teachers see only their assigned subjects', async (t) => {
+  const originalUserFindFirst = prisma.user.findFirst;
+  const originalFindMany = prisma.timetableSlot.findMany;
+
+  t.after(() => {
+    prisma.user.findFirst = originalUserFindFirst;
+    prisma.timetableSlot.findMany = originalFindMany;
+  });
+
+  prisma.user.findFirst = (async () => ({
+    id: 'teacher-uuid',
+    email: 'teacher@college.edu',
+  })) as any;
+
+  let capturedWhere: any = null;
+  prisma.timetableSlot.findMany = (async (args: any) => {
+    capturedWhere = args.where;
+    return [
+      {
+        id: 'slot-teacher',
+        semesterId: 'active-sem-uuid',
+        classGroup: 'CSE-A',
+        subjectCode: 'BCS501',
+        teacherId: 'teacher@college.edu',
+        assignment: { subject: { code: 'BCS501', name: 'Software Engineering', type: 'THEORY' } },
+      },
+    ];
+  }) as any;
+
+  const req = {
+    user: {
+      id: 'teacher-uuid',
+      email: 'teacher@college.edu',
+      role: 'teacher',
+    },
+  } as unknown as AuthRequest;
+
+  let statusCode = 200;
+  let jsonResponse: any = null;
+  const res = {
+    status: (code: number) => {
+      statusCode = code;
+      return res;
+    },
+    json: (body: any) => {
+      jsonResponse = body;
+      return res;
+    },
+  } as any;
+
+  await getTeacherSubjects(req, res);
+
+  assert.strictEqual(statusCode, 200);
+  assert.ok(capturedWhere.OR, 'Must filter by teacher identifiers for ordinary teachers');
+  assert.strictEqual(jsonResponse.length, 1);
+  assert.strictEqual(jsonResponse[0].code, 'BCS501');
 });
 

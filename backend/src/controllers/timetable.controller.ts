@@ -1,6 +1,7 @@
 import { Response } from 'express';
 import prisma from '../prisma/client';
 import { AuthRequest } from '../types';
+import { programFromLegacyDepartment, sectionMatchesProgram } from '../constants/program';
 
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'];
 
@@ -240,15 +241,34 @@ export const getTeacherSubjects = async (req: AuthRequest, res: Response) => {
     return res.status(400).json({ error: 'Teacher ID not found' });
   }
   try {
-    const teacher = await prisma.user.findFirst({
-      where: { email: { equals: teacherEmail, mode: 'insensitive' } },
-      select: { id: true, email: true },
-    });
-    const teacherIdentifiers = [...new Set([teacherEmail, teacher?.id].filter((value): value is string => Boolean(value)))];
-    // Get distinct subjects taught by the teacher in the active semester via timetable slots
+    const role = req.user?.role;
+    let hodProgram: ReturnType<typeof programFromLegacyDepartment> = null;
+
+    if (role === 'hod') {
+      hodProgram = programFromLegacyDepartment(req.user?.department);
+      if (!hodProgram) {
+        return res.status(403).json({ error: 'HOD lacks a valid department assignment' });
+      }
+    }
+
+    const isInstitutionWideSupervisor = role === 'dean' || role === 'principal';
+    const isHod = role === 'hod';
+
+    let teacherIdentifiers: string[] = [];
+    if (!isInstitutionWideSupervisor && !isHod) {
+      const teacher = await prisma.user.findFirst({
+        where: { email: { equals: teacherEmail, mode: 'insensitive' } },
+        select: { id: true, email: true },
+      });
+      teacherIdentifiers = [...new Set([teacherEmail, teacher?.id].filter((value): value is string => Boolean(value)))];
+    }
+
+    // Get distinct subjects taught by the teacher (or department for HOD, or all active subjects for dean/principal) in the active semester via timetable slots
     const slots = await prisma.timetableSlot.findMany({
       where: {
-        OR: teacherIdentifiers.flatMap((id) => [{ teacherId: id }, { coTeacherId: id }]),
+        ...(!isInstitutionWideSupervisor && !isHod ? {
+          OR: teacherIdentifiers.flatMap((id) => [{ teacherId: id }, { coTeacherId: id }]),
+        } : {}),
         semester: {
           status: 'ACTIVE',
         },
@@ -256,7 +276,11 @@ export const getTeacherSubjects = async (req: AuthRequest, res: Response) => {
       include: { assignment: { select: { subject: { select: { code: true, name: true, type: true } } } } },
     });
 
-    const uniqueSlots = [...new Map(slots.map((slot) => {
+    const scopedSlots = isHod && hodProgram
+      ? slots.filter((slot) => sectionMatchesProgram(hodProgram!, slot.classGroup))
+      : slots;
+
+    const uniqueSlots = [...new Map(scopedSlots.map((slot) => {
       const subjectCode = getSlotSubjectCode(slot);
       return [`${slot.semesterId}|${slot.classGroup}|${subjectCode}`, { slot, subjectCode }];
     })).values()];

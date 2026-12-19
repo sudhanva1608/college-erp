@@ -31,6 +31,7 @@ interface SubjectItem {
 interface StudentMarkItem {
   roll: string;
   name: string;
+  usn?: string;
   score: number | null;
 }
 
@@ -80,6 +81,7 @@ export const TeacherMarks: React.FC = () => {
         const res = await API.get(`/marks/teacher/${encodeURIComponent(selectedSubject.code)}/${selectedAssessment}?classGroup=${encodeURIComponent(selectedSubject.classGroup)}`);
         const roster = [...res.data.students].sort((a: StudentMarkItem, b: StudentMarkItem) =>
           a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) ||
+          (a.usn || '').localeCompare(b.usn || '', undefined, { sensitivity: 'base' }) ||
           a.roll.localeCompare(b.roll, undefined, { sensitivity: 'base' })
         );
         setStudents(roster);
@@ -139,9 +141,9 @@ export const TeacherMarks: React.FC = () => {
             const scoreVal = String(row[scoreKey]).trim();
             const scoreNum = parseFloat(scoreVal);
 
-            const studentExists = students.some((s) => s.roll === rollVal);
-            if (studentExists && !isNaN(scoreNum) && scoreNum >= 0 && scoreNum <= assessment.max) {
-              newMarks[rollVal] = String(scoreNum);
+            const targetStudent = students.find((s) => s.usn?.toUpperCase() === rollVal || s.roll.toUpperCase() === rollVal);
+            if (targetStudent && !isNaN(scoreNum) && scoreNum >= 0 && scoreNum <= assessment.max) {
+              newMarks[targetStudent.roll] = String(scoreNum);
               matchCount++;
             }
           }
@@ -345,7 +347,7 @@ export const TeacherMarks: React.FC = () => {
                 </div>
                 <div className="flex-1 min-w-0">
                   <div className="text-sm font-semibold text-gray-900 truncate">{s.name}</div>
-                  <div className="text-xs text-gray-400 font-mono">{s.roll}</div>
+                  <div className="text-xs text-gray-400 font-mono">{s.usn || '—'}</div>
                 </div>
                 <div className="flex items-center justify-end gap-2 sm:gap-3 flex-shrink-0">
                   {pct !== null && (
