@@ -40,6 +40,21 @@ export const sortEventsByDate = (events: CalendarEvent[]): CalendarEvent[] => {
   return [...events].sort((a, b) => a.date.localeCompare(b.date));
 };
 
+export const getUpcomingEvents = (
+  events: CalendarEvent[],
+  today: Date,
+  limit = 3,
+): CalendarEvent[] => {
+  const todayKey = toDateKey(today.getFullYear(), today.getMonth(), today.getDate());
+
+  return sortEventsByDate(events)
+    .filter((event) => {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(event.date)) return false;
+      return event.date > todayKey;
+    })
+    .slice(0, limit);
+};
+
 /**
  * Get events for a specific date
  * @param events - Array of events to search

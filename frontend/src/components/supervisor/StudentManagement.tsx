@@ -436,11 +436,11 @@ export const StudentManagement: React.FC = () => {
       <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
         
         {/* Table Header / Filters */}
-        <div className="p-5 border-b border-gray-100 space-y-4">
+        <div className="p-4 sm:p-5 border-b border-gray-100 space-y-4">
           <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
             <h3 className="font-bold text-gray-900 text-base">Students Directory</h3>
             
-            <div className="flex items-center gap-2 bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 w-full md:w-80">
+            <div className="flex h-11 items-center gap-2 bg-gray-50 border border-gray-200 rounded-xl px-3 w-full md:w-80">
               <Search size={16} className="text-gray-400" />
               <input
                 type="text"
@@ -452,15 +452,15 @@ export const StudentManagement: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3 text-sm">
-            <span className="text-gray-500 font-medium">Filters:</span>
+          <div className="grid grid-cols-1 min-[480px]:grid-cols-2 gap-2.5 text-sm md:flex md:flex-wrap md:items-center md:gap-3">
+            <span className="col-span-full text-xs font-semibold uppercase tracking-wide text-gray-500 md:col-span-1 md:text-sm md:normal-case md:tracking-normal">Filters</span>
             
             {/* Program Filter */}
-            <div className="relative">
+            <div className="relative w-full md:w-auto">
               <DropdownSelect
                 value={filterProgram}
                 onChange={(e: React.ChangeEvent<HTMLSelectElement>) => { setFilterProgram(e.target.value); setFilterSection('all'); setCurrentPage(1); }}
-                className="appearance-none bg-gray-50 border border-gray-200 rounded-xl px-4 py-1.5 pr-8 font-semibold text-xs text-gray-700 focus:outline-none focus:border-blue-500"
+                className="w-full appearance-none bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 pr-8 font-semibold text-xs text-gray-700 focus:outline-none focus:border-blue-500 md:w-auto md:px-4 md:py-1.5"
               >
                 <option value="all">All Programs</option>
                 {STUDENT_PROGRAMS.map(program => <option key={program} value={program}>{PROGRAM_LABELS[program]}</option>)}
@@ -468,11 +468,11 @@ export const StudentManagement: React.FC = () => {
             </div>
             
             {/* Semester Filter */}
-            <div className="relative">
+            <div className="relative w-full md:w-auto">
               <DropdownSelect
                 value={filterSemester}
                 onChange={(e: React.ChangeEvent<HTMLSelectElement>) => { setFilterSemester(e.target.value); setCurrentPage(1); }}
-                className="appearance-none bg-gray-50 border border-gray-200 rounded-xl px-4 py-1.5 pr-8 font-semibold text-xs text-gray-700 focus:outline-none focus:border-blue-500"
+                className="w-full appearance-none bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 pr-8 font-semibold text-xs text-gray-700 focus:outline-none focus:border-blue-500 md:w-auto md:px-4 md:py-1.5"
               >
                 <option value="all">All Semesters</option>
                 {semesters.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
@@ -480,11 +480,11 @@ export const StudentManagement: React.FC = () => {
             </div>
 
             {/* Semester Number Filter */}
-            <div className="relative">
+            <div className="relative w-full md:w-auto">
               <DropdownSelect
                 value={filterSemesterNumber}
                 onChange={(e: React.ChangeEvent<HTMLSelectElement>) => { setFilterSemesterNumber(e.target.value); setCurrentPage(1); }}
-                className="appearance-none bg-gray-50 border border-gray-200 rounded-xl px-4 py-1.5 pr-8 font-semibold text-xs text-gray-700 focus:outline-none focus:border-blue-500"
+                className="w-full appearance-none bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 pr-8 font-semibold text-xs text-gray-700 focus:outline-none focus:border-blue-500 md:w-auto md:px-4 md:py-1.5"
               >
                 <option value="all">All Semester Numbers</option>
                 {[1, 2, 3, 4, 5, 6, 7, 8].map(number => (
@@ -494,18 +494,18 @@ export const StudentManagement: React.FC = () => {
             </div>
 
             {/* Section/ClassGroup Filter */}
-            <div className="relative">
+            <div className="relative w-full md:w-auto">
               <DropdownSelect
                 value={filterSection}
                 onChange={(e: React.ChangeEvent<HTMLSelectElement>) => { setFilterSection(e.target.value); setCurrentPage(1); }}
-                className="appearance-none bg-gray-50 border border-gray-200 rounded-xl px-4 py-1.5 pr-8 font-semibold text-xs text-gray-700 focus:outline-none focus:border-blue-500"
+                className="w-full appearance-none bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 pr-8 font-semibold text-xs text-gray-700 focus:outline-none focus:border-blue-500 md:w-auto md:px-4 md:py-1.5"
               >
                 <option value="all">All Sections</option>
                 {sections.map(sec => <option key={sec} value={sec}>{sec}</option>)}
               </DropdownSelect>
             </div>
             
-            <span className="ml-auto text-xs text-gray-400 font-medium">{filteredStudents.length} Students found</span>
+            <span className="col-span-full text-right text-xs text-gray-500 font-medium md:ml-auto md:col-span-1 md:text-gray-400">{filteredStudents.length} students found</span>
           </div>
         </div>
 

@@ -2,6 +2,7 @@ import {
   getEventsForDate, 
   isDuplicateEvent, 
   mergeEvents, 
+  getUpcomingEvents,
   sortEventsByDate,
   EVENT_STYLES
 } from '../calendarUtils';
@@ -118,6 +119,34 @@ describe('calendarUtils', () => {
       expect(result[0].date).toBe('2025-09-22');
       expect(result[1].date).toBe('2025-09-24');
       expect(result[2].date).toBe('2025-09-25');
+    });
+
+    describe('getUpcomingEvents', () => {
+      it('excludes events that start today', () => {
+        const events = [
+          { date: '2026-12-19', title: 'III Saturday Holiday', type: 'government' as const },
+          { date: '2026-12-22', title: 'National Mathematics Day', type: 'academic' as const },
+          { date: '2026-12-25', title: 'Christmas', type: 'government' as const },
+        ];
+
+        const result = getUpcomingEvents(events, new Date(2026, 11, 19), 3);
+
+        expect(result.map((event) => event.title)).toEqual([
+          'National Mathematics Day',
+          'Christmas',
+        ]);
+      });
+
+      it('excludes completed and in-progress multi-day events', () => {
+        const events = [
+          { date: '2026-12-14', endDate: '2026-12-16', title: 'CIE - II', type: 'cie' as const },
+          { date: '2026-12-18', endDate: '2026-12-20', title: 'Project Evaluation', type: 'academic' as const },
+          { date: '2026-12-22', title: 'Future Event', type: 'academic' as const },
+        ];
+
+        expect(getUpcomingEvents(events, new Date(2026, 11, 19), 3).map((event) => event.title))
+          .toEqual(['Future Event']);
+      });
     });
   });
 

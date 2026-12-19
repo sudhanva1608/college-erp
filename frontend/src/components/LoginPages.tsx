@@ -61,7 +61,7 @@ const LoginPage: React.FC<LoginPageProps> = ({ onLogin, pageType }) => {
         </div>
 
         <div>
-          <p className="text-white/50 text-sm font-medium uppercase tracking-widest mb-4">Dr. HN National College of Engineering</p>
+          <p className="text-white/50 text-sm font-medium uppercase tracking-widest mb-4">HNN College of Engineering</p>
           <h1 className="text-5xl font-bold leading-tight mb-6" style={{ fontFamily: 'DM Sans, sans-serif' }}>
             Your Academic<br />Hub, Redesigned.
           </h1>
@@ -71,7 +71,7 @@ const LoginPage: React.FC<LoginPageProps> = ({ onLogin, pageType }) => {
         </div>
 
         <div className="text-white/40 text-sm">
-          <p>© {new Date().getFullYear()} EduPortal · Dr. HN National College of Engineering</p>
+          <p>© {new Date().getFullYear()} EduPortal · HNN College of Engineering</p>
           <p className="mt-1.5 text-white/40">
             Designed and developed by{' '}
             <a
@@ -96,12 +96,12 @@ const LoginPage: React.FC<LoginPageProps> = ({ onLogin, pageType }) => {
       </div>
 
       {/* Right panel */}
-      <div className="flex flex-1 items-center justify-center px-4 py-6 sm:px-3 sm:py-5 lg:p-8">
-        <div className="w-full max-w-sm sm:max-w-md">
-          <div className="login-card rounded-2xl bg-white p-4 shadow-xl sm:rounded-[1.5rem] sm:p-8 sm:shadow-2xl lg:rounded-3xl lg:p-10">
-            <div className="mb-5 sm:mb-8 flex justify-between items-start gap-2">
+      <div className="flex flex-1 flex-col items-center px-4 py-4 sm:px-3 sm:py-5 lg:flex-row lg:justify-center lg:p-8">
+        <div className="flex w-full max-w-sm flex-1 flex-col sm:max-w-md lg:flex-none">
+          <div className="login-card my-auto rounded-2xl bg-white p-4 shadow-xl sm:rounded-[1.5rem] sm:p-8 sm:shadow-2xl lg:my-0 lg:rounded-3xl lg:p-10">
+            <div className="mb-4 sm:mb-8 flex justify-between items-start gap-2">
               <div>
-                <div className="mb-7 flex items-center gap-3 lg:hidden">
+                <div className="mb-4 flex items-center gap-3 lg:hidden sm:mb-7">
                   <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-700">
                     <BookOpen size={15} className="text-white" />
                   </div>
@@ -110,7 +110,7 @@ const LoginPage: React.FC<LoginPageProps> = ({ onLogin, pageType }) => {
                   </div>
                 </div>
                 <h2 className="mb-1 text-xl font-bold text-gray-900 sm:text-2xl">Sign in</h2>
-                <div className="inline-flex items-center rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-semibold text-blue-700 mt-1 mb-2 border border-blue-100">
+                <div className="inline-flex items-center rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-semibold text-blue-700 mt-1 mb-1 sm:mb-2 border border-blue-100">
                   For {pageType === 'student' ? 'Students' : 'Faculty'}
                 </div>
                 <p className="text-gray-500 text-sm">Enter your credentials</p>
@@ -124,9 +124,9 @@ const LoginPage: React.FC<LoginPageProps> = ({ onLogin, pageType }) => {
               </button>
             </div>
 
-            <form onSubmit={handleSubmit} className="space-y-4 sm:space-y-5">
+            <form onSubmit={handleSubmit} className="space-y-3 sm:space-y-5">
               <div>
-                <label className="mb-1.5 block text-sm font-medium text-gray-700">
+                <label className="mb-1 block text-sm font-medium text-gray-700 sm:mb-1.5">
                   {pageType === 'student' ? 'Roll Number (USN)' : 'Faculty Email'}
                 </label>
                 <input
@@ -134,20 +134,20 @@ const LoginPage: React.FC<LoginPageProps> = ({ onLogin, pageType }) => {
                   value={userId}
                   onChange={(e) => setUserId(pageType === 'student' ? e.target.value.toUpperCase() : e.target.value)}
                   placeholder={pageType === 'student' ? "e.g. 1HC24CS001" : "e.g. faculty@hnnce.in"}
-                  className="h-12 w-full rounded-xl border border-gray-200 bg-white px-4 text-sm text-gray-900 outline-none transition-shadow focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                  className="h-11 w-full rounded-xl border border-gray-200 bg-white px-4 text-sm text-gray-900 outline-none transition-shadow focus:border-blue-500 focus:ring-2 focus:ring-blue-100 sm:h-12"
                   required
                 />
               </div>
 
               <div>
-                <label className="mb-1.5 block text-sm font-medium text-gray-700">Password</label>
+                <label className="mb-1 block text-sm font-medium text-gray-700 sm:mb-1.5">Password</label>
                 <div className="relative">
                   <input
                     type={showPwd ? 'text' : 'password'}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="Enter your password"
-                    className="h-12 w-full rounded-xl border border-gray-200 bg-white px-4 pr-12 text-sm text-gray-900 outline-none transition-shadow focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                    className="h-11 w-full rounded-xl border border-gray-200 bg-white px-4 pr-12 text-sm text-gray-900 outline-none transition-shadow focus:border-blue-500 focus:ring-2 focus:ring-blue-100 sm:h-12"
                     required
                   />
                   <button
@@ -170,7 +170,7 @@ const LoginPage: React.FC<LoginPageProps> = ({ onLogin, pageType }) => {
               <button
                 type="submit"
                 disabled={loading}
-                className="h-12 w-full rounded-xl bg-blue-700 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-60"
+                className="h-11 w-full rounded-xl bg-blue-700 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-60 sm:h-12"
               >
                 {loading ? 'Signing in...' : 'Sign in'}
               </button>
@@ -179,8 +179,8 @@ const LoginPage: React.FC<LoginPageProps> = ({ onLogin, pageType }) => {
 
           </div>
           {/* Mobile Footer */}
-          <div className="mt-4 text-center text-[10px] leading-relaxed text-white/60 lg:hidden">
-            <p>© {new Date().getFullYear()} EduPortal · Dr. HN National College of Engineering</p>
+          <div className="mt-auto pb-2 text-center text-[10px] leading-relaxed text-white/60 lg:hidden">
+            <p>© {new Date().getFullYear()} EduPortal · HNN College of Engineering</p>
             <p className="mt-1 text-white/50">
               Designed and developed by{' '}
               <a

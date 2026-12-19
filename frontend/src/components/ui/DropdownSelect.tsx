@@ -190,7 +190,7 @@ export const DropdownSelect: React.FC<DropdownSelectProps> = ({
         onClick={() => (open ? setOpen(false) : openMenu())}
         onKeyDown={handleKeyDown}
         disabled={disabled}
-        className={`flex min-h-12 w-full items-center gap-3 rounded-xl border bg-white/75 px-4 py-3 text-left text-sm font-medium text-gray-700 shadow-sm backdrop-blur-md transition duration-200 ease-out hover:bg-white focus:outline-none focus:ring-4 focus:ring-blue-500/10 motion-reduce:transition-none disabled:cursor-not-allowed disabled:opacity-50 ${
+        className={`flex min-h-11 w-full items-center gap-2.5 rounded-xl border bg-white/75 px-3 py-2 text-left text-sm font-medium text-gray-700 shadow-sm backdrop-blur-md transition duration-200 ease-out hover:bg-white focus:outline-none focus:ring-4 focus:ring-blue-500/10 motion-reduce:transition-none disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-12 sm:gap-3 sm:px-4 sm:py-3 ${
           className ?? ''
         } ${
           open ? 'border-blue-400 ring-4 ring-blue-500/10' : 'border-gray-200 hover:border-blue-300'

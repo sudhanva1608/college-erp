@@ -9,6 +9,7 @@ import {
   migrateAcademicCalendarEvents,
 } from '../../data/academicCalendar';
 import { getTimeBasedGreeting } from '../../utils/greeting';
+import { getUpcomingEvents } from '../../utils/calendarUtils';
 import type { User } from '../../types';
 
 interface Props {
@@ -145,15 +146,7 @@ export const SupervisorHome: React.FC<Props> = ({ user, onNavigate }) => {
     }
     setCalendarEvents(events);
 
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const upcoming = events
-      .filter((event) => {
-        const eventDate = new Date(`${event.endDate ?? event.date}T00:00:00`);
-        return !Number.isNaN(eventDate.getTime()) && eventDate >= today;
-      })
-      .sort((a, b) => a.date.localeCompare(b.date))
-      .slice(0, 3);
+    const upcoming = getUpcomingEvents(events, new Date(), 3);
 
     setUpcomingEvents(upcoming);
   }, []);

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { BarChart2, AlertTriangle, Clock, Info } from 'lucide-react';
+import { BarChart2, AlertTriangle, Clock, Info, MapPin, ArrowRight } from 'lucide-react';
 import type { User } from '../../types';
 import { getTimeBasedGreeting } from '../../utils/greeting';
 import API from '../../services/api';
@@ -269,57 +269,85 @@ export const StudentHome: React.FC<Props> = ({ user, onNavigate }) => {
       {/* Stats - replaced with Current/Next Class and Attendance Risk */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-2 gap-4 sm:gap-5">
         {/* Current/Next Class Card */}
-        <div className="bg-white rounded-xl sm:rounded-2xl shadow-sm border border-gray-100 p-4 sm:p-6">
-          <div className="flex items-center justify-between gap-3 mb-4 sm:mb-5">
-            <h2 className="font-semibold text-gray-900 flex items-center gap-2">
-              <Clock size={18} />
-              Current & Next Class
-            </h2>
+        <div className="bg-white rounded-xl sm:rounded-2xl shadow-sm border border-gray-100 p-4 sm:p-5">
+          <div className="flex items-center justify-between gap-3 mb-4">
+            <div className="flex items-center gap-3">
+              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-50 text-blue-600">
+                <Clock size={18} strokeWidth={2.25} />
+              </div>
+              <div>
+                <h2 className="font-semibold text-gray-900">Current & Next Class</h2>
+                <p className="mt-0.5 text-xs text-gray-500">Today’s schedule</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('schedule')}
+              className="flex items-center gap-1 text-xs font-semibold text-blue-600 hover:text-blue-700"
+            >
+              View
+              <ArrowRight size={14} />
+            </button>
           </div>
           {!hasTimetableEntries ? (
             <div role="status" className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
               <Info size={17} className="mt-0.5 shrink-0" />
               <p>No timetable has been published for <span className="font-semibold">{user.classGroup || 'your class'}</span> yet. Please contact your department administrator.</p>
             </div>
-          ) : <div className="space-y-3">
-            {/* Current Class */}
-            <div className="border-b pb-3">
-              <div className="flex items-start gap-3">
-                <div className="w-3 h-3 rounded-full bg-blue-500 mt-1 flex-shrink-0" />
-                <div className="flex-1 min-w-0">
-                  <p className="text-sm font-medium text-gray-800">Now</p>
+          ) : (
+            <div className="relative overflow-hidden rounded-2xl border border-gray-100 bg-gray-50/70">
+              {/* Current Class */}
+              <div className="relative flex gap-3 px-3.5 py-3.5 sm:px-4">
+                <div className="relative z-10 mt-1 flex h-2.5 w-2.5 shrink-0 rounded-full bg-blue-500 ring-4 ring-blue-100" />
+                <div className="absolute bottom-0 left-[17.5px] top-[29px] w-px bg-gray-200 sm:left-[19.5px]" />
+                <div className="min-w-0 flex-1">
+                  <div className="mb-1.5 flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold uppercase tracking-[0.14em] text-blue-600">Now</span>
+                    {currentPeriod.subject && (
+                      <span className="rounded-full bg-blue-100 px-2 py-0.5 text-[10px] font-semibold text-blue-700">In progress</span>
+                    )}
+                  </div>
                   {timetable.length > 0 && currentPeriod.subject ? (
-                    <>
-                      <h3 className="mb-1 text-lg font-semibold text-gray-900">{currentPeriod.subject}</h3>
-                      <p className="text-gray-600 text-sm">{currentPeriod.room || 'TBA'}</p>
-                      <p className="text-xs text-gray-500 mt-1">{currentPeriod.time || '--:--'}</p>
-                    </>
+                    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                      <h3 className="text-base font-bold text-gray-900">{currentPeriod.subject}</h3>
+                      <span className="text-xs font-medium text-gray-500">{currentPeriod.time || '--:--'}</span>
+                      <p className="flex w-full items-center gap-1.5 text-xs text-gray-500">
+                        <MapPin size={13} />
+                        {currentPeriod.room || 'Room TBA'}
+                      </p>
+                    </div>
                   ) : (
-                    <p className="text-gray-500 text-sm italic">No upcoming classes.</p>
+                    <p className="text-sm text-gray-500">No class in progress</p>
                   )}
                 </div>
               </div>
-            </div>
 
-            {/* Next Class */}
-            <div className="pt-3">
-              <div className="flex items-start gap-3">
-                <div className="w-3 h-3 rounded-full bg-green-500 mt-1 flex-shrink-0" />
-                <div className="flex-1 min-w-0">
-                  <p className="text-sm font-medium text-gray-800">Next</p>
+              {/* Next Class */}
+              <div className="flex gap-3 border-t border-gray-100 bg-white px-3.5 py-3.5 sm:px-4">
+                <div className="mt-1 flex h-2.5 w-2.5 shrink-0 rounded-full bg-emerald-500 ring-4 ring-emerald-100" />
+                <div className="min-w-0 flex-1">
+                  <div className="mb-1.5 flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold uppercase tracking-[0.14em] text-emerald-600">Next</span>
+                    {nextClass.subject && (
+                      <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">Upcoming</span>
+                    )}
+                  </div>
                   {timetable.length > 0 && nextClass.subject ? (
-                    <>
-                      <h3 className="mb-1 text-lg font-semibold text-gray-900">{nextClass.subject}</h3>
-                      <p className="text-gray-600 text-sm">{nextClass.room || 'TBA'}</p>
-                      <p className="text-xs text-gray-500 mt-1">{nextClass.time || '--:--'}</p>
-                    </>
+                    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                      <h3 className="text-base font-bold text-gray-900">{nextClass.subject}</h3>
+                      <span className="text-xs font-medium text-gray-500">{nextClass.time || '--:--'}</span>
+                      <p className="flex w-full items-center gap-1.5 text-xs text-gray-500">
+                        <MapPin size={13} />
+                        {nextClass.room || 'Room TBA'}
+                      </p>
+                    </div>
                   ) : (
-                    <p className="text-gray-500 text-sm italic">No upcoming classes.</p>
+                    <p className="text-sm text-gray-500">No upcoming classes</p>
                   )}
                 </div>
               </div>
             </div>
-          </div>}
+          )}
         </div>
 
         {/* Attendance Risk Card */}
