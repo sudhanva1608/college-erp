@@ -283,9 +283,8 @@ export const StudentManagement: React.FC = () => {
     }
   };
 
-  // Filter students based on search and filters
-  const filteredStudents = useMemo(() => {
-    const directoryStudents = students.flatMap((student) => {
+  const directoryStudents = useMemo(() => {
+    return students.flatMap((student) => {
       const enrollments = student.enrollments?.length ? student.enrollments : [{
         id: `${student.id}-${student.semesterId || 'current'}`,
         semesterId: student.semesterId || '',
@@ -303,7 +302,10 @@ export const StudentManagement: React.FC = () => {
         semester: enrollment.semester,
       }));
     });
+  }, [students]);
 
+  // Filter students based on search and filters
+  const filteredStudents = useMemo(() => {
     return directoryStudents.filter(s => {
       const matchesSearch =
         s.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -326,7 +328,7 @@ export const StudentManagement: React.FC = () => {
 
       return matchesSearch && matchesProgram && matchesSemester && matchesSemesterNumber && matchesSection;
     });
-  }, [students, searchQuery, filterProgram, filterSemester, filterSemesterNumber, filterSection]);
+  }, [directoryStudents, searchQuery, filterProgram, filterSemester, filterSemesterNumber, filterSection]);
 
   // Pagination calculations
   const totalPages = Math.ceil(filteredStudents.length / itemsPerPage);
@@ -337,14 +339,13 @@ export const StudentManagement: React.FC = () => {
     );
   }, [filteredStudents, currentPage, itemsPerPage]);
 
-  // Generate unique list of classGroup sections for filter dropdown
-  const sections = Array.from(
-    new Set(
-      students
-        .map(s => s.classGroup)
-        .filter((c): c is string => c !== null && c !== undefined && c !== '')
-    )
-  ).sort();
+  // Show only sections available under the selected program.
+  const sections = Array.from(new Set(
+    directoryStudents
+      .filter(student => filterProgram === 'all' || student.program === filterProgram)
+      .map(student => student.classGroup)
+      .filter((section): section is string => Boolean(section))
+  )).sort();
 
   if (loading) {
     return (
@@ -458,7 +459,7 @@ export const StudentManagement: React.FC = () => {
             <div className="relative">
               <DropdownSelect
                 value={filterProgram}
-                onChange={(e: React.ChangeEvent<HTMLSelectElement>) => { setFilterProgram(e.target.value); setCurrentPage(1); }}
+                onChange={(e: React.ChangeEvent<HTMLSelectElement>) => { setFilterProgram(e.target.value); setFilterSection('all'); setCurrentPage(1); }}
                 className="appearance-none bg-gray-50 border border-gray-200 rounded-xl px-4 py-1.5 pr-8 font-semibold text-xs text-gray-700 focus:outline-none focus:border-blue-500"
               >
                 <option value="all">All Programs</option>
