@@ -1,5 +1,6 @@
 import { Response } from 'express';
 import PDFDocument from 'pdfkit';
+import { Workbook } from 'exceljs';
 import prisma from '../prisma/client';
 import { AuthRequest } from '../types';
 import { semesterService } from '../services/SemesterService';
@@ -779,6 +780,166 @@ export const exportTeacherMarks = async (req: AuthRequest, res: Response) => {
     console.error('Error exporting teacher marks PDF:', error);
     if (!res.headersSent) {
       return res.status(500).json({ error: 'Internal server error while exporting marks' });
+    }
+    res.end();
+  }
+};
+
+/**
+ * Export all internal marks for a subject + class group as one Excel sheet.
+ * Columns: USN, Name, CIE-1, CIE-2, CIE-3, Assignment (+ Lab for integrated subjects).
+ * Works with zero students / zero marks: downloads a header-only template sheet.
+ */
+export const exportTeacherMarksExcel = async (req: AuthRequest, res: Response) => {
+  const { subjectCode } = req.params as { subjectCode: string };
+  const teacherId = req.user?.id;
+
+  if (!teacherId) {
+    return res.status(400).json({ error: 'Teacher ID not found' });
+  }
+
+  try {
+    // Get active semester
+    const activeSem = await semesterService.getActiveSemester();
+    if (!activeSem) {
+      return res.status(400).json({ error: 'No active semester found' });
+    }
+
+    const classGroup = String(req.query.classGroup || '');
+    if (!classGroup) {
+      return res.status(400).json({ error: 'Class group is required' });
+    }
+
+    const supervisorAuth = checkSupervisorAccess(req, classGroup);
+    if (supervisorAuth.errorMessage) {
+      return res.status(supervisorAuth.errorStatus!).json({ error: supervisorAuth.errorMessage });
+    }
+    const isSupervisor = supervisorAuth.isAuthorizedSupervisor;
+
+    // Resolve the subject-section assignment for this subject and classGroup
+    const targetAssignment = await prisma.subjectSectionAssignment.findFirst({
+      where: {
+        subject: {
+          code: subjectCode,
+        },
+        classGroup,
+        ...(isSupervisor ? {} : {
+          OR: [
+            { theoryFacultyId: teacherId },
+            { labFacultyId: teacherId },
+          ],
+        }),
+      },
+      include: {
+        subject: { select: { code: true, name: true, type: true } },
+      },
+    });
+
+    if (!targetAssignment) {
+      return res.status(404).json({ error: 'Subject section assignment not found' });
+    }
+
+    // Verify that the relevant timetable slot belongs to the requested classGroup and active semester
+    const slot = await prisma.timetableSlot.findFirst({
+      where: {
+        classGroup,
+        semesterId: activeSem.id,
+        OR: [
+          { subjectCode },
+          { assignmentId: targetAssignment.id },
+        ],
+      },
+      select: { classGroup: true },
+    });
+
+    if (!slot) {
+      return res.status(404).json({ error: 'No timetable slot found for this subject and semester' });
+    }
+
+    const targetSemesterNumber = inferStudentSemesterNumber(subjectCode);
+
+    const isIntegrated = targetAssignment.subject.type === 'INTEGRATED';
+
+    const assessmentTypes = isIntegrated
+      ? ['cie1', 'cie2', 'cie3', 'assignment', 'lab']
+      : ['cie1', 'cie2', 'cie3', 'assignment'];
+
+    const assessmentLabels: Record<string, string> = {
+      cie1: 'CIE-1',
+      cie2: 'CIE-2',
+      cie3: 'CIE-3',
+      assignment: 'Assignment',
+      lab: 'Lab',
+    };
+
+    // Get all students inside this class group section and semester
+    const students = await prisma.studentEnrollment.findMany({
+      where: {
+        semesterId: activeSem.id,
+        classGroup,
+        ...(targetSemesterNumber ? { semesterNumber: targetSemesterNumber } : {}),
+        student: { is: { role: 'student' } },
+      },
+      select: { student: { select: { id: true, name: true, email: true } } },
+      orderBy: { studentId: 'asc' },
+    }).then((enrollments) => enrollments.map(({ student }) => student));
+
+    // Get all marks for this assignment across all assessment types in one query
+    const marks = await prisma.mark.findMany({
+      where: {
+        assignmentId: targetAssignment.id,
+        type: { in: assessmentTypes },
+        semesterId: activeSem.id,
+      },
+      select: { studentId: true, type: true, score: true },
+    });
+
+    const marksByStudent = new Map<string, Map<string, number | null>>();
+    for (const mark of marks) {
+      if (!marksByStudent.has(mark.studentId)) {
+        marksByStudent.set(mark.studentId, new Map());
+      }
+      marksByStudent.get(mark.studentId)!.set(mark.type, mark.score);
+    }
+
+    const workbook = new Workbook();
+    const sheet = workbook.addWorksheet('Marks');
+
+    sheet.columns = [
+      { header: 'USN', key: 'usn', width: 24 },
+      { header: 'Name', key: 'name', width: 32 },
+      ...assessmentTypes.map((type) => ({
+        header: assessmentLabels[type],
+        key: type,
+        width: 12,
+      })),
+    ];
+
+    for (const student of students) {
+      const studentMarks = marksByStudent.get(student.id);
+      const row: Record<string, string | number | null> = {
+        usn: student.email ? student.email.toUpperCase() : '—',
+        name: student.name,
+      };
+      for (const type of assessmentTypes) {
+        row[type] = studentMarks?.get(type) ?? null;
+      }
+      sheet.addRow(row);
+    }
+
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+
+    const slug = (value: string) => String(value).replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+    const semSegment = targetSemesterNumber ? `${targetSemesterNumber}_sem` : slug(activeSem.code || activeSem.name);
+    const fileName = `${slug(targetAssignment.subject.code)}_${slug(targetAssignment.subject.name)}_${semSegment}_${slug(classGroup)}.xlsx`;
+    res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+
+    await workbook.xlsx.write(res);
+    res.end();
+  } catch (error) {
+    console.error('Error exporting teacher marks Excel:', error);
+    if (!res.headersSent) {
+      return res.status(500).json({ error: 'Internal server error while exporting marks to Excel' });
     }
     res.end();
   }

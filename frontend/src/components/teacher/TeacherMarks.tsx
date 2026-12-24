@@ -72,28 +72,29 @@ export const TeacherMarks: React.FC = () => {
   }, []);
 
   // Fetch student marks roster when class or assessment type changes
-  useEffect(() => {
+  const fetchMarksRoster = async () => {
     if (!selectedClass || !selectedAssessment) return;
-    const fetchMarksRoster = async () => {
-      try {
-        const selectedSubject = subjects.find((subject) => `${subject.code}|${subject.classGroup}` === selectedClass);
-        if (!selectedSubject) return;
-        const res = await API.get(`/marks/teacher/${encodeURIComponent(selectedSubject.code)}/${selectedAssessment}?classGroup=${encodeURIComponent(selectedSubject.classGroup)}`);
-        const roster = [...res.data.students].sort((a: StudentMarkItem, b: StudentMarkItem) =>
-          a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) ||
-          (a.usn || '').localeCompare(b.usn || '', undefined, { sensitivity: 'base' }) ||
-          a.roll.localeCompare(b.roll, undefined, { sensitivity: 'base' })
-        );
-        setStudents(roster);
-        setMarks(
-          Object.fromEntries(
-            roster.map((s) => [s.roll, s.score !== null ? String(s.score) : ''])
-          )
-        );
-      } catch (err) {
-        console.error('Error fetching marks roster:', err);
-      }
-    };
+    try {
+      const selectedSubject = subjects.find((subject) => `${subject.code}|${subject.classGroup}` === selectedClass);
+      if (!selectedSubject) return;
+      const res = await API.get(`/marks/teacher/${encodeURIComponent(selectedSubject.code)}/${selectedAssessment}?classGroup=${encodeURIComponent(selectedSubject.classGroup)}`);
+      const roster = [...res.data.students].sort((a: StudentMarkItem, b: StudentMarkItem) =>
+        a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) ||
+        (a.usn || '').localeCompare(b.usn || '', undefined, { sensitivity: 'base' }) ||
+        a.roll.localeCompare(b.roll, undefined, { sensitivity: 'base' })
+      );
+      setStudents(roster);
+      setMarks(
+        Object.fromEntries(
+          roster.map((s) => [s.roll, s.score !== null ? String(s.score) : ''])
+        )
+      );
+    } catch (err) {
+      console.error('Error fetching marks roster:', err);
+    }
+  };
+
+  useEffect(() => {
     fetchMarksRoster();
   }, [selectedClass, selectedAssessment, subjects]);
 
@@ -118,25 +119,53 @@ export const TeacherMarks: React.FC = () => {
     setMarks(prev => ({ ...prev, [roll]: value }));
   };
 
+  const ASSESSMENT_COLUMN_PATTERNS = [
+    { id: 'cie1', patterns: [/^(cie1|cia1|ia1|cie-1|internal 1)$/i] },
+    { id: 'cie2', patterns: [/^(cie2|cia2|ia2|cie-2|internal 2)$/i] },
+    { id: 'cie3', patterns: [/^(cie3|cia3|ia3|cie-3|internal 3)$/i] },
+    { id: 'assignment', patterns: [/^(assignment|assign|assignment 1|assign1)$/i] },
+    { id: 'lab', patterns: [/^(lab|laboratory)$/i] },
+  ];
+
+  const findAssessmentColumns = (headers: string[]) => {
+    const found: { id: string; key: string; max: number }[] = [];
+    for (const header of headers) {
+      const h = String(header).trim();
+      if (!h) continue;
+      const match = ASSESSMENT_COLUMN_PATTERNS.find((c) => c.patterns.some((p) => p.test(h)));
+      if (match && !found.some((f) => f.id === match.id)) {
+        found.push({ id: match.id, key: h, max: activeAssessments.find((a) => a.id === match.id)?.max ?? 50 });
+      }
+    }
+    return found;
+  };
+
   const handleExcelUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    parseExcelFile(file).then((rows) => {
+    parseExcelFile(file).then(async (rows) => {
       try {
-        const newMarks = { ...marks };
-        let matchCount = 0;
+        const headers = Array.from(new Set(rows.flatMap((row) => Object.keys(row))));
+        const assessmentCols = findAssessmentColumns(headers);
 
-        rows.forEach((row) => {
-          const rollKey = Object.keys(row).find((k) =>
-            /^(roll|id|usn|student\s*id|roll\s*no|roll\s*number|rollno)$/i.test(k)
-          );
-          const scoreKey = Object.keys(row).find((k) =>
+        const rollKey = Object.keys(rows[0] ?? {}).find((k) =>
+          /^(roll|id|usn|student\s*id|roll\s*no|roll\s*number|rollno)$/i.test(k)
+        );
+
+        // Legacy path: single-assessment upload into the currently selected assessment
+        if (assessmentCols.length === 0) {
+          if (!rollKey) throw new Error('No Roll No / USN column found');
+          const scoreKey = Object.keys(rows[0] ?? {}).find((k) =>
             /^(mark|marks|score|cie|cie1|cie2|cie3|ia1|ia2|ia3|ia-1|ia-2|ia-3|assignment|lab)$/i.test(k) ||
             k.toLowerCase() === selectedAssessment.toLowerCase()
           );
+          if (!scoreKey) throw new Error('No marks column found');
 
-          if (rollKey && scoreKey) {
+          const newMarks = { ...marks };
+          let matchCount = 0;
+
+          rows.forEach((row) => {
             const rollVal = String(row[rollKey]).trim().toUpperCase();
             const scoreVal = String(row[scoreKey]).trim();
             const scoreNum = parseFloat(scoreVal);
@@ -146,22 +175,93 @@ export const TeacherMarks: React.FC = () => {
               newMarks[targetStudent.roll] = String(scoreNum);
               matchCount++;
             }
-          }
-        });
+          });
 
-        setMarks(newMarks);
-        setSaved(false);
-        alert(`Successfully imported ${matchCount} student marks from Excel sheet!`);
+          setMarks(newMarks);
+          setSaved(false);
+          alert(`Successfully imported ${matchCount} student marks from Excel sheet!`);
+          return;
+        }
+
+        // Multi-column path (e.g. re-upload of the exported sheet): save each
+        // assessment column to its own mark type in the system.
+        if (!rollKey) throw new Error('No Roll No / USN column found');
+
+        const savedByType: Record<string, number> = {};
+        for (const col of assessmentCols) {
+          const records: { studentId: string; score: number }[] = [];
+
+          rows.forEach((row) => {
+            const rollVal = String(row[rollKey] ?? '').trim().toUpperCase();
+            if (!rollVal) return;
+
+            const targetStudent = students.find(
+              (s) => s.usn?.toUpperCase() === rollVal || s.roll.toUpperCase() === rollVal
+            );
+            if (!targetStudent) return;
+
+            const scoreNum = parseFloat(String(row[col.key] ?? '').trim());
+            if (isNaN(scoreNum) || scoreNum < 0 || scoreNum > col.max) return;
+
+            records.push({ studentId: targetStudent.roll, score: scoreNum });
+          });
+
+          if (records.length === 0) continue;
+
+          await API.post('/marks/teacher', {
+            subjectCode: currentSubject?.code,
+            classGroup: currentSubject?.classGroup,
+            type: col.id,
+            maxScore: col.max,
+            records,
+          });
+
+          savedByType[col.id] = records.length;
+        }
+
+        await fetchMarksRoster();
+
+        const summary = Object.entries(savedByType)
+          .map(([type, count]) => `${type}: ${count}`)
+          .join(', ') || 'no matching columns';
+        alert(`Marks imported and saved to the system (${summary}).`);
       } catch (err) {
-        console.error('Error parsing Excel file:', err);
-        alert('Failed to parse Excel file. Please ensure it has Roll No and Marks columns.');
+        console.error('Error importing Excel marks:', err);
+        alert('Failed to import marks. Ensure the sheet has Roll No / USN and recognized columns (CIE-1, CIE-2, CIE-3, Assignment, Lab).');
       }
+      // Reset file input value to allow re-upload of same file
+      e.target.value = '';
     }).catch((err) => {
       console.error('Error parsing Excel file:', err);
       alert('Failed to parse Excel file. Please ensure it has Roll No and Marks columns.');
+      e.target.value = '';
     });
-    // Reset file input value to allow re-upload of same file
-    e.target.value = '';
+  };
+
+  const handleExportExcel = async () => {
+    if (!selectedClass || exporting) return;
+
+    setExporting(true);
+    try {
+      const response = await API.get(
+        `/marks/teacher/${encodeURIComponent(currentSubject?.code || '')}/export-excel?classGroup=${encodeURIComponent(currentSubject?.classGroup || '')}`,
+        { responseType: 'blob' },
+      );
+      const blob = new Blob([response.data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `${(currentSubject?.code || selectedClass).replace(/[^a-z0-9]+/gi, '-')}-marks.xlsx`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+    } catch (err) {
+      console.error('Error exporting marks to Excel:', err);
+      alert('Failed to export Excel sheet.');
+    } finally {
+      setExporting(false);
+    }
   };
 
   const handleSave = async () => {
@@ -317,6 +417,14 @@ export const TeacherMarks: React.FC = () => {
         >
           <Download size={16} />
           {exporting ? 'Exporting...' : 'Export Marks PDF'}
+        </button>
+        <button
+          onClick={handleExportExcel}
+          disabled={exporting || !selectedClass}
+          className="glossy-action flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-5 py-2.5 text-sm font-semibold text-emerald-800 transition-colors hover:bg-emerald-100 disabled:opacity-60 sm:w-auto"
+        >
+          <Download size={16} />
+          {exporting ? 'Exporting...' : 'Export Excel'}
         </button>
         {saved && (
           <span role="status" className="flex items-center gap-1.5 text-sm font-medium text-green-700 sm:ml-auto">

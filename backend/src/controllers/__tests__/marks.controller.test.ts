@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Writable } from 'node:stream';
+import { Workbook } from 'exceljs';
 import prisma from '../../prisma/client';
-import { getTeacherMarks, exportTeacherMarks, saveTeacherMarks } from '../marks.controller';
+import { getTeacherMarks, exportTeacherMarks, exportTeacherMarksExcel, saveTeacherMarks } from '../marks.controller';
 import { AuthRequest } from '../../types';
 import { semesterService } from '../../services/SemesterService';
 
@@ -1081,4 +1082,200 @@ test('saveTeacherMarks: dean and principal retain institution-wide access (200)'
     assert.strictEqual(res.statusCode, 200, `Role ${role} must be authorized to save marks`);
     assert.strictEqual(transactionExecuted, true);
   }
+});
+
+class ExcelResponse extends Writable {
+  chunks: Buffer[] = [];
+  statusCode = 200;
+  headers: Record<string, string> = {};
+  _write(chunk: any, _encoding: string, callback: () => void) {
+    const buf = Buffer.isBuffer(chunk)
+      ? chunk
+      : typeof chunk === 'string'
+        ? Buffer.from(chunk)
+        : Buffer.from(String(chunk));
+    this.chunks.push(buf);
+    callback();
+  }
+  status(code: number) {
+    this.statusCode = code;
+    return this;
+  }
+  setHeader(name: string, value: string) {
+    this.headers[name] = String(value);
+    return this;
+  }
+  jsonBody: any = null;
+  json(body: any) {
+    this.jsonBody = body;
+    return this;
+  }
+}
+
+async function readExportedSheet(res: ExcelResponse) {
+  const buf = Buffer.concat(res.chunks);
+  const workbook = new Workbook();
+  await workbook.xlsx.load(buf as any);
+  return workbook.getWorksheet('Marks')!;
+}
+
+
+test('exportTeacherMarksExcel', async (t) => {
+  await t.test('empty roster downloads a header-only Excel sheet', async (t) => {
+    const originalGetActiveSemester = semesterService.getActiveSemester;
+    const originalAssignmentFindFirst = prisma.subjectSectionAssignment.findFirst;
+    const originalTimetableSlotFindFirst = prisma.timetableSlot.findFirst;
+    const originalEnrollmentFindMany = prisma.studentEnrollment.findMany;
+    const originalMarkFindMany = prisma.mark.findMany;
+  
+    t.after(() => {
+      semesterService.getActiveSemester = originalGetActiveSemester;
+      prisma.subjectSectionAssignment.findFirst = originalAssignmentFindFirst;
+      prisma.timetableSlot.findFirst = originalTimetableSlotFindFirst;
+      prisma.studentEnrollment.findMany = originalEnrollmentFindMany;
+      prisma.mark.findMany = originalMarkFindMany;
+    });
+  
+    semesterService.getActiveSemester = async () => ({
+      id: 'active-sem-uuid',
+      name: 'Odd 2026',
+      status: 'ACTIVE',
+    }) as any;
+  
+    prisma.subjectSectionAssignment.findFirst = (async () => ({
+      id: 'assign-1',
+      subject: { code: 'BCS501', name: 'Software Engineering', type: 'STANDALONE' },
+      theoryFaculty: { name: 'Prof. Turing' },
+    })) as any;
+  
+    prisma.timetableSlot.findFirst = (async () => ({ id: 'slot-1', classGroup: 'CSE-A' })) as any;
+    prisma.studentEnrollment.findMany = (async () => []) as any; // No students enrolled yet
+    prisma.mark.findMany = (async () => []) as any;
+  
+    const req = {
+      params: { subjectCode: 'BCS501' },
+      query: { classGroup: 'CSE-A' },
+      user: { id: 'teacher-uuid', email: 'teacher@college.edu', role: 'teacher' },
+    } as unknown as AuthRequest;
+  
+    const res = new ExcelResponse();
+    await exportTeacherMarksExcel(req, res as any);
+  
+    assert.strictEqual(res.statusCode, 200, 'Empty roster must still export successfully');
+    assert.match(res.headers['Content-Type'] || '', /spreadsheetml/);
+    assert.match(res.headers['Content-Disposition'] || '', /BCS501_Software_Engineering_5_sem_CSE_A\.xlsx/);
+  
+    const sheet = await readExportedSheet(res);
+    const headers = (sheet.getRow(1).values as unknown[]).slice(1);
+    assert.deepStrictEqual(headers, ['USN', 'Name', 'CIE-1', 'CIE-2', 'CIE-3', 'Assignment']);
+    assert.strictEqual(sheet.rowCount, 1, 'Empty roster must yield a header-only sheet');
+  });
+  
+
+  await t.test('populates marks and leaves missing marks empty', async (t) => {
+    const originalGetActiveSemester = semesterService.getActiveSemester;
+    const originalAssignmentFindFirst = prisma.subjectSectionAssignment.findFirst;
+    const originalTimetableSlotFindFirst = prisma.timetableSlot.findFirst;
+    const originalEnrollmentFindMany = prisma.studentEnrollment.findMany;
+    const originalMarkFindMany = prisma.mark.findMany;
+  
+    t.after(() => {
+      semesterService.getActiveSemester = originalGetActiveSemester;
+      prisma.subjectSectionAssignment.findFirst = originalAssignmentFindFirst;
+      prisma.timetableSlot.findFirst = originalTimetableSlotFindFirst;
+      prisma.studentEnrollment.findMany = originalEnrollmentFindMany;
+      prisma.mark.findMany = originalMarkFindMany;
+    });
+  
+    semesterService.getActiveSemester = async () => ({
+      id: 'active-sem-uuid',
+      name: 'Odd 2026',
+      status: 'ACTIVE',
+    }) as any;
+  
+    prisma.subjectSectionAssignment.findFirst = (async () => ({
+      id: 'assign-1',
+      subject: { code: 'BCS501', name: 'Software Engineering', type: 'STANDALONE' },
+      theoryFaculty: { name: 'Prof. Turing' },
+    })) as any;
+  
+    prisma.timetableSlot.findFirst = (async () => ({ id: 'slot-1', classGroup: 'CSE-A' })) as any;
+  
+    prisma.studentEnrollment.findMany = (async () => [
+      {
+        studentId: 'student-uuid-1',
+        semesterId: 'active-sem-uuid',
+        classGroup: 'CSE-A',
+        student: { id: 'student-uuid-1', name: 'John Doe', email: '1hc24cs001', role: 'student' },
+      },
+      {
+        studentId: 'student-uuid-2',
+        semesterId: 'active-sem-uuid',
+        classGroup: 'CSE-A',
+        student: { id: 'student-uuid-2', name: 'Jane Smith', email: null, role: 'student' },
+      },
+    ]) as any;
+  
+    prisma.mark.findMany = (async () => [
+      { studentId: 'student-uuid-1', type: 'cie1', score: 40 },
+      { studentId: 'student-uuid-1', type: 'assignment', score: 20 },
+    ]) as any;
+  
+    const req = {
+      params: { subjectCode: 'BCS501' },
+      query: { classGroup: 'CSE-A' },
+      user: { id: 'teacher-uuid', email: 'teacher@college.edu', role: 'teacher' },
+    } as unknown as AuthRequest;
+  
+    const res = new ExcelResponse();
+    await exportTeacherMarksExcel(req, res as any);
+  
+    assert.strictEqual(res.statusCode, 200);
+  
+    const sheet = await readExportedSheet(res);
+    assert.strictEqual(sheet.rowCount, 3, 'Header plus two student rows');
+  
+    const john = sheet.getRow(2);
+    assert.strictEqual(john.getCell(1).value, '1HC24CS001');
+    assert.strictEqual(john.getCell(2).value, 'John Doe');
+    assert.strictEqual(john.getCell(3).value, 40);   // CIE-1
+    assert.strictEqual(john.getCell(6).value, 20);   // Assignment
+    assert.ok(john.getCell(4).value == null);        // CIE-2 empty
+    assert.ok(john.getCell(5).value == null);        // CIE-3 empty
+
+    const jane = sheet.getRow(3);
+    assert.strictEqual(jane.getCell(1).value, '—');
+    assert.strictEqual(jane.getCell(2).value, 'Jane Smith');
+    for (const col of [3, 4, 5, 6]) {
+      assert.ok(jane.getCell(col).value == null, `Jane cell ${col} should be empty`);
+    }
+  });
+  
+
+  await t.test('HOD cannot export another department marks (403)', async (t) => {
+    const originalGetActiveSemester = semesterService.getActiveSemester;
+  
+    t.after(() => {
+      semesterService.getActiveSemester = originalGetActiveSemester;
+    });
+  
+    semesterService.getActiveSemester = async () => ({
+      id: 'active-sem-uuid',
+      name: 'Odd 2026',
+      status: 'ACTIVE',
+    }) as any;
+  
+    const req = {
+      params: { subjectCode: 'BCS501' },
+      query: { classGroup: 'ISE-A' },
+      user: { id: 'hod-cse-uuid', email: 'hod_cse@college.edu', role: 'hod', department: 'CSE' },
+    } as unknown as AuthRequest;
+  
+    const res = new ExcelResponse();
+    await exportTeacherMarksExcel(req, res as any);
+  
+    assert.strictEqual(res.statusCode, 403);
+    assert.match(res.jsonBody.error, /HOD can only access classes for their own department \(CSE\)/);
+  });
+
 });

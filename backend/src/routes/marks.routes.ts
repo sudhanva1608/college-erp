@@ -3,6 +3,7 @@ import {
   getStudentMarks,
   getTeacherMarks,
   exportTeacherMarks,
+  exportTeacherMarksExcel,
   saveTeacherMarks,
   uploadMarks,
   importMarks
@@ -21,6 +22,7 @@ router.get('/student', authenticate, requireStudent, getStudentMarks);
 // Teacher routes
 router.get('/teacher/:subjectCode/:assessmentType', authenticate, requireTeacher, getTeacherMarks);
 router.get('/teacher/:subjectCode/:assessmentType/export', authenticate, requireTeacher, exportTeacherMarks);
+router.get('/teacher/:subjectCode/export-excel', authenticate, requireTeacher, exportTeacherMarksExcel);
 router.post('/teacher', authenticate, requireTeacher, validate(saveMarksSchema), saveTeacherMarks);
 
 // Marks import routes

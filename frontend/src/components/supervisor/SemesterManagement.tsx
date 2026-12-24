@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Plus, Copy, Calendar, ShieldAlert, Edit2, ArrowUpCircle } from 'lucide-react';
+import { Plus, Copy, Calendar, ShieldAlert, Edit2, ArrowUpCircle, User, AlertTriangle, Clock } from 'lucide-react';
 import API from '../../services/api';
 import { DropdownSelect } from '../ui/DropdownSelect';
 
@@ -9,7 +9,20 @@ export const SemesterManagement: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [promotingSemesterId, setPromotingSemesterId] = useState<string | null>(null);
-  
+
+  // Promotion modal state
+  const [showPromoteModal, setShowPromoteModal] = useState(false);
+  const [promoteSourceId, setPromoteSourceId] = useState<string>('');
+  const [promoteTargetId, setPromoteTargetId] = useState<string>('');
+  const [promotionPreview, setPromotionPreview] = useState<{
+    source: any;
+    target: any;
+    totalStudents: number;
+    willPromote: number;
+    willGraduate: number;
+    bySection: Array<{ classGroup: string; promote: number; graduate: number }>;
+  } | null>(null);
+
   // Modals state
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showCopyModal, setShowCopyModal] = useState(false);
@@ -53,6 +66,83 @@ export const SemesterManagement: React.FC = () => {
       setError('Failed to load semesters');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const fetchPromotionPreview = async (sourceId: string, targetId: string) => {
+    try {
+      // Get enrollments grouped by section from source semester
+      const [enrollRes, targetRes] = await Promise.all([
+        API.get(`/semesters/${sourceId}/student-enrollments-preview`),
+        API.get(`/semesters/${targetId}`),
+      ]);
+      const enrollments = enrollRes.data?.enrollments || [];
+      const targetSemester = targetRes.data;
+
+      const bySectionMap = new Map<string, { promote: number; graduate: number }>();
+      let willPromote = 0;
+      let willGraduate = 0;
+
+      for (const e of enrollments) {
+        const nextSem = e.semesterNumber + 1;
+        const key = e.classGroup;
+        if (!bySectionMap.has(key)) bySectionMap.set(key, { promote: 0, graduate: 0 });
+        const bucket = bySectionMap.get(key)!;
+        if (nextSem > 8) {
+          bucket.graduate += 1;
+          willGraduate += 1;
+        } else {
+          bucket.promote += 1;
+          willPromote += 1;
+        }
+      }
+
+      setPromotionPreview({
+        source: semesters.find(s => s.id === sourceId),
+        target: targetSemester,
+        totalStudents: enrollments.length,
+        willPromote,
+        willGraduate,
+        bySection: Array.from(bySectionMap.entries()).map(([classGroup, b]) => ({
+          classGroup,
+          promote: b.promote,
+          graduate: b.graduate,
+        })),
+      });
+    } catch (err: any) {
+      setError(err.response?.data?.error || 'Failed to load promotion preview');
+      setTimeout(() => setError(null), 5000);
+    }
+  };
+
+  const handlePromoteExecute = async () => {
+    if (!promoteSourceId || !promoteTargetId) return;
+    if (!window.confirm(
+      `WARNING: This will promote all students from "${promotionPreview?.source?.name}" to "${promotionPreview?.target?.name}".\n\n` +
+      `${promotionPreview?.willPromote} students will advance one semester.\n` +
+      `${promotionPreview?.willGraduate} students (semester 8) will be graduated/deactivated.\n\n` +
+      `The source semester will be archived. This action cannot be easily undone.`
+    )) {
+      return;
+    }
+    try {
+      setPromotingSemesterId(promoteTargetId);
+      const response = await API.post(`/semesters/${promoteTargetId}/promote-students`, {
+        sourceSemesterId: promoteSourceId,
+      });
+      setSuccess(response.data.message || 'Students promoted successfully!');
+      setTimeout(() => setSuccess(null), 5000);
+      setShowPromoteModal(false);
+      setPromoteSourceId('');
+      setPromoteTargetId('');
+      setPromotionPreview(null);
+      await fetchSemesters();
+    } catch (err: any) {
+      console.error('Failed to promote students:', err);
+      setError(err.response?.data?.error || 'Failed to promote students');
+      setTimeout(() => setError(null), 5000);
+    } finally {
+      setPromotingSemesterId(null);
     }
   };
 
@@ -123,22 +213,11 @@ export const SemesterManagement: React.FC = () => {
     }
   };
 
-  const handlePromoteStudents = async (semester: any) => {
-    if (!window.confirm(`Promote students into ${semester.name}? Their latest enrollment will be copied, semester numbers will advance by one, and previous history will be preserved.`)) {
-      return;
-    }
-    try {
-      setPromotingSemesterId(semester.id);
-      const response = await API.post(`/semesters/${semester.id}/promote-students`);
-      setSuccess(response.data.message || 'Students promoted successfully!');
-      setTimeout(() => setSuccess(null), 5000);
-    } catch (err: any) {
-      console.error('Failed to promote students:', err);
-      setError(err.response?.data?.error || 'Failed to promote students');
-      setTimeout(() => setError(null), 5000);
-    } finally {
-      setPromotingSemesterId(null);
-    }
+  const openPromoteModal = (sourceId: string) => {
+    setPromoteSourceId(sourceId);
+    setPromoteTargetId('');
+    setPromotionPreview(null);
+    setShowPromoteModal(true);
   };
 
   const openEditModal = (sem: any) => {
@@ -428,6 +507,140 @@ export const SemesterManagement: React.FC = () => {
         </div>
       </div>
 
+      {/* Promotion Modal */}
+      <div className={`fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50 transition-opacity ${showPromoteModal ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'}`}>
+        <div className="bg-white rounded-2xl w-[480px] max-w-[95%] p-6 shadow-xl">
+          <h2 className="text-xl font-bold text-gray-900 mb-1">Promote Students to Next Semester</h2>
+          <p className="text-sm text-gray-500 mb-6">
+            Move all students from the active semester into the target semester. Semester 8 students will be graduated (deactivated).
+          </p>
+
+          {promotionPreview ? (
+            <div className="space-y-5 mb-6">
+              <div className="bg-blue-50 border border-blue-100 rounded-xl p-4">
+                <div className="flex items-center gap-2 mb-3">
+                  <User size={18} className="text-blue-700" />
+                  <span className="font-semibold text-blue-800">Promotion Summary</span>
+                </div>
+                <div className="grid grid-cols-3 gap-4 text-center">
+                  <div className="bg-white p-3 rounded-lg border border-gray-100">
+                    <div className="text-xs text-gray-500 uppercase">Source Semester</div>
+                    <div className="font-semibold text-gray-900">{promotionPreview.source.name}</div>
+                  </div>
+                  <div className="bg-white p-3 rounded-lg border border-gray-100">
+                    <div className="text-xs text-gray-500 uppercase">Target Semester</div>
+                    <div className="font-semibold text-gray-900">{promotionPreview.target.name}</div>
+                  </div>
+                  <div className="bg-emerald-50 p-3 rounded-lg border border-emerald-100">
+                    <div className="text-xs text-emerald-500 uppercase">Students Promoted</div>
+                    <div className="font-semibold text-emerald-700">{promotionPreview.willPromote}</div>
+                  </div>
+                  <div className="bg-amber-50 p-3 rounded-lg border border-amber-100">
+                    <div className="text-xs text-amber-500 uppercase">Students Graduated (Sem 8)</div>
+                    <div className="font-semibold text-amber-700">{promotionPreview.willGraduate}</div>
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-gray-600 uppercase mb-2">Students by Section</label>
+                <div className="space-y-2">
+                  {promotionPreview.bySection.map((section) => (
+                    <div key={section.classGroup} className="flex items-center justify-between text-sm p-2 rounded-lg bg-gray-50">
+                      <span className="font-medium text-gray-700">{section.classGroup}</span>
+                      <span className="flex gap-3 text-xs">
+                        {section.promote > 0 && (
+                          <span className="text-emerald-600 font-semibold">{section.promote} promote</span>
+                        )}
+                        {section.graduate > 0 && (
+                          <span className="text-amber-600 font-semibold">{section.graduate} graduate</span>
+                        )}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="bg-amber-50 border border-amber-100 rounded-lg p-3">
+                <p className="text-xs text-amber-700">
+                  <AlertTriangle size={14} className="mr-1" /> The source semester will be archived. Timetables and faculty assignments for the target semester must be set up separately afterward.
+                </p>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-gray-600 uppercase mb-2">From Semester (ACTIVE)</label>
+                <DropdownSelect
+                  value={promoteSourceId}
+                  onChange={(e: React.ChangeEvent<HTMLSelectElement>) => {
+                    setPromoteSourceId(e.target.value);
+                    setPromotionPreview(null);
+                  }}
+                  className="w-full px-4 py-2.5 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 text-sm"
+                >
+                  <option value="">Select active semester...</option>
+                  {semesters.filter(s => s.status === 'ACTIVE').map((sem) => (
+                    <option key={sem.id} value={sem.id}>{sem.name}</option>
+                  ))}
+                </DropdownSelect>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-gray-600 uppercase mb-2">To Semester (UPCOMING)</label>
+                <DropdownSelect
+                  value={promoteTargetId}
+                  onChange={(e: React.ChangeEvent<HTMLSelectElement>) => {
+                    setPromoteTargetId(e.target.value);
+                    if (e.target.value) {
+                      fetchPromotionPreview(promoteSourceId, e.target.value);
+                    } else {
+                      setPromotionPreview(null);
+                    }
+                  }}
+                  className="w-full px-4 py-2.5 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 text-sm"
+                >
+                  <option value="">Select upcoming semester...</option>
+                  {semesters.filter(s => s.status === 'UPCOMING').map((sem) => (
+                    <option key={sem.id} value={sem.id}>{sem.name}</option>
+                  ))}
+                </DropdownSelect>
+              </div>
+
+              {!promoteSourceId && (
+                <p className="text-xs text-amber-600">Please select an active semester first.</p>
+              )}
+              {promoteSourceId && !promoteTargetId && (
+                <p className="text-xs text-amber-600">Please select an upcoming semester to promote into.</p>
+              )}
+            </div>
+          )}
+
+          <div className="flex justify-end gap-3 mt-8">
+            <button
+              type="button"
+              onClick={() => {
+                setShowPromoteModal(false);
+                setPromoteSourceId('');
+                setPromoteTargetId('');
+                setPromotionPreview(null);
+              }}
+              className="px-5 py-2.5 text-sm font-medium text-gray-600 hover:bg-gray-100 rounded-xl transition-colors"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={handlePromoteExecute}
+              disabled={!promotionPreview || promotingSemesterId === promoteTargetId}
+              className="px-5 py-2.5 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl transition-colors disabled:opacity-50"
+            >
+              {promotingSemesterId === promoteTargetId ? 'Promoting...' : 'Confirm Promotion'}
+            </button>
+          </div>
+        </div>
+      </div>
+
       {/* Semesters list */}
       <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden flex flex-col">
         <div className="p-4 sm:p-5 border-b border-gray-100">
@@ -461,7 +674,7 @@ export const SemesterManagement: React.FC = () => {
                   Configure semester
                 </button>
                 <button
-                  onClick={() => handlePromoteStudents(sem)}
+                  onClick={() => openPromoteModal(sem.id)}
                   disabled={promotingSemesterId === sem.id}
                   className="mt-2 inline-flex min-h-10 w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-700 disabled:opacity-50"
                 >
@@ -506,7 +719,7 @@ export const SemesterManagement: React.FC = () => {
                         <span>Configure</span>
                       </button>
                       <button
-                        onClick={() => handlePromoteStudents(sem)}
+                        onClick={() => openPromoteModal(sem.id)}
                         disabled={promotingSemesterId === sem.id}
                         className="ml-2 inline-flex items-center gap-1 text-emerald-700 hover:text-emerald-800 bg-emerald-50 hover:bg-emerald-100 px-3 py-1.5 rounded-lg text-xs font-semibold disabled:opacity-50"
                       >

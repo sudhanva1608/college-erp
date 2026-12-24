@@ -6,6 +6,7 @@ import {
   getSemesterById,
   copySemester,
   promoteStudentsToSemester,
+  getSemesterEnrollmentsPreview,
   getStudentSemestersForSemester,
   getProgramsForSemesterAndStudentSemester,
   getSectionsForSemesterStudentSemesterAndProgram,
@@ -22,6 +23,7 @@ router.post('/', authenticate, authorize(supervisorRolesActual), createSemester)
 router.get('/:id', authenticate, authorize([...supervisorRolesActual, Role.teacher]), getSemesterById);
 router.patch('/:id', authenticate, authorize(supervisorRolesActual), updateSemester);
 router.post('/:id/copy', authenticate, authorize(supervisorRolesActual), copySemester);
+router.get('/:id/enrollments-preview', authenticate, authorize([...supervisorRolesActual, Role.teacher]), getSemesterEnrollmentsPreview);
 router.post('/:id/promote-students', authenticate, authorize(supervisorRolesActual), promoteStudentsToSemester);
 
 // New endpoints for timetable management cascading selectors

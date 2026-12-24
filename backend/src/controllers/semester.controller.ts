@@ -1,7 +1,6 @@
 import { Request, Response } from 'express';
 import prisma from '../prisma/client';
 import { AuthRequest } from '../types';
-import { semesterNumberFromUsn } from '../constants/program';
 
 export const getSemesters = async (_req: Request, res: Response) => {
   try {
@@ -300,38 +299,55 @@ export const copySemester = async (req: AuthRequest, res: Response) => {
 
 export const promoteStudentsToSemester = async (req: AuthRequest, res: Response) => {
   const targetSemesterId = String(req.params.id);
-  const sourceSemesterId = typeof req.body.sourceSemesterId === 'string' ? req.body.sourceSemesterId : undefined;
+  const { sourceSemesterId } = req.body as { sourceSemesterId?: string };
 
   try {
     const result = await prisma.$transaction(async (tx) => {
+      // 1. Resolve and validate the target semester
       const targetSemester = await tx.semester.findUnique({ where: { id: targetSemesterId } });
       if (!targetSemester) {
         throw new Error('Target semester not found');
       }
-      if (sourceSemesterId === targetSemesterId) {
-        throw new Error('Source and target semesters must be different');
+      if (targetSemester.status !== 'UPCOMING') {
+        throw new Error(`Target semester must be in UPCOMING status (currently ${targetSemester.status})`);
       }
 
+      // 2. Resolve and validate the source semester
       const sourceSemester = sourceSemesterId
         ? await tx.semester.findUnique({ where: { id: sourceSemesterId } })
-        : targetSemester.startDate
-          ? await tx.semester.findFirst({
-              where: {
-                id: { not: targetSemesterId },
-                startDate: { lt: targetSemester.startDate },
-              },
-              orderBy: { startDate: 'desc' },
-            })
-          : null;
+        : await tx.semester.findFirst({
+            where: { status: 'ACTIVE' },
+          });
       if (!sourceSemester) {
-        throw new Error('Source semester not found');
+        throw new Error('No ACTIVE source semester found to promote from');
       }
-      if (targetSemester.startDate && sourceSemester.startDate && sourceSemester.startDate >= targetSemester.startDate) {
-        throw new Error('Source semester must occur before the target semester');
+      if (sourceSemester.id === targetSemester.id) {
+        throw new Error('Source and target semesters must be different');
+      }
+      if (sourceSemester.status !== 'ACTIVE') {
+        throw new Error(`Source semester must be ACTIVE (currently ${sourceSemester.status})`);
       }
 
+      // 3. Safeguard: target must not already have enrollments (prevents double promotion)
+      const existingTargetEnrollments = await tx.studentEnrollment.count({
+        where: { semesterId: targetSemester.id },
+      });
+      if (existingTargetEnrollments > 0) {
+        throw new Error(
+          `Target semester already has ${existingTargetEnrollments} enrollment(s). Aborting to prevent double promotion.`,
+        );
+      }
+
+      // 4. Safeguard: only one ACTIVE semester at a time
+      const activeCount = await tx.semester.count({ where: { status: 'ACTIVE' } });
+      if (activeCount > 1) {
+        throw new Error('Multiple ACTIVE semesters exist. Resolve before promoting.');
+      }
+
+      // 5. Fetch all enrollments from the source semester
       const enrollments = await tx.studentEnrollment.findMany({
         where: { semesterId: sourceSemester.id },
+        include: { student: true },
       });
       if (enrollments.length === 0) {
         throw new Error('No student enrollments found in the source semester');
@@ -339,12 +355,13 @@ export const promoteStudentsToSemester = async (req: AuthRequest, res: Response)
 
       let promoted = 0;
       let completed = 0;
+      const errors: string[] = [];
+
       for (const enrollment of enrollments) {
-        const semesterNumber = semesterNumberFromUsn(
-          enrollment.studentId,
-          targetSemester.startDate || targetSemester.name,
-        ) ?? Math.min(enrollment.semesterNumber + 1, 8);
-        if (semesterNumber > 8 || enrollment.semesterNumber >= 8) {
+        const nextSemesterNumber = enrollment.semesterNumber + 1;
+
+        // Semester 8 → graduate (deactivate student)
+        if (nextSemesterNumber > 8) {
           await tx.user.update({
             where: { id: enrollment.studentId },
             data: { isActive: false },
@@ -352,60 +369,116 @@ export const promoteStudentsToSemester = async (req: AuthRequest, res: Response)
           completed++;
           continue;
         }
-        await tx.studentEnrollment.upsert({
-          where: {
-            studentId_semesterId: {
+
+        try {
+          // Create enrollment in target semester
+          await tx.studentEnrollment.create({
+            data: {
               studentId: enrollment.studentId,
               semesterId: targetSemester.id,
+              semesterNumber: nextSemesterNumber,
+              program: enrollment.program,
+              classGroup: enrollment.classGroup,
             },
-          },
-          update: {
-            semesterNumber,
-            program: enrollment.program,
-            classGroup: enrollment.classGroup,
-          },
-          create: {
-            studentId: enrollment.studentId,
-            semesterId: targetSemester.id,
-            semesterNumber,
-            program: enrollment.program,
-            classGroup: enrollment.classGroup,
-          },
-        });
-        await tx.user.update({
-          where: { id: enrollment.studentId },
-          data: {
-            semesterId: targetSemester.id,
-            program: enrollment.program,
-            classGroup: enrollment.classGroup,
-            department: null,
-            isActive: true,
-          },
-        });
-        promoted++;
+          });
+
+          // Update the student's current semester reference (preserve department)
+          await tx.user.update({
+            where: { id: enrollment.studentId },
+            data: {
+              semesterId: targetSemester.id,
+              program: enrollment.program,
+              classGroup: enrollment.classGroup,
+              isActive: true,
+            },
+          });
+          promoted++;
+        } catch (err: any) {
+          errors.push(`Student ${enrollment.studentId}: ${err.message}`);
+        }
       }
+
+      // 6. Transition semester statuses: source → ARCHIVED, target → ACTIVE
+      await tx.semester.update({
+        where: { id: sourceSemester.id },
+        data: { status: 'ARCHIVED' },
+      });
+      await tx.semester.update({
+        where: { id: targetSemester.id },
+        data: { status: 'ACTIVE' },
+      });
 
       return {
         sourceSemester: sourceSemester.name,
         targetSemester: targetSemester.name,
         promoted,
         completed,
+        errors,
+        skipped: errors.length,
       };
     });
 
-    return res.status(200).json({
-      message: `${result.promoted} students enrolled in ${result.targetSemester}; ${result.completed} students completed semester 8 and were deactivated. Previous enrollment history was preserved.`,
+    const hasErrors = result.errors.length > 0;
+    return res.status(hasErrors ? 207 : 200).json({
+      message: hasErrors
+        ? `Promotion completed with ${result.skipped} error(s): ${result.promoted} students enrolled in ${result.targetSemester}; ${result.completed} students graduated (semester 8).`
+        : `${result.promoted} students enrolled in ${result.targetSemester}; ${result.completed} students completed semester 8 and were deactivated.`,
       ...result,
     });
   } catch (error: any) {
     console.error('Error promoting students to semester:', error);
     const message = error.message || 'Internal server error';
-    const status = message.includes('not found') || message.includes('No student') ? 400 : 500;
+    const status = message.includes('not found') || message.includes('No student') || message.includes('already') || message.includes('Multiple') ? 400 : 500;
     return res.status(status).json({ error: message });
   }
 };
 
 // NEW ENDPOINTS FOR TIMETABLE MANAGEMENT CASCADING SELECTORS
+export const getSemesterEnrollmentsPreview = async (req: AuthRequest, res: Response) => {
+  const semesterId = String(req.params.id);
+
+  try {
+    const enrollments = await prisma.studentEnrollment.findMany({
+      where: { semesterId },
+      select: { studentId: true, semesterNumber: true, classGroup: true, program: true },
+    });
+
+    const bySection = new Map<string, { promote: number; graduate: number }>();
+    let willPromote = 0;
+    let willGraduate = 0;
+
+    for (const e of enrollments) {
+      const nextSemesterNumber = e.semesterNumber + 1;
+      if (!bySection.has(e.classGroup)) {
+        bySection.set(e.classGroup, { promote: 0, graduate: 0 });
+      }
+      const bucket = bySection.get(e.classGroup)!;
+      if (nextSemesterNumber > 8) {
+        bucket.graduate += 1;
+        willGraduate += 1;
+      } else {
+        bucket.promote += 1;
+        willPromote += 1;
+      }
+    }
+
+    return res.status(200).json({
+      semesterId,
+      totalStudents: enrollments.length,
+      willPromote,
+      willGraduate,
+      bySection: Array.from(bySection.entries()).map(([classGroup, b]) => ({
+        classGroup,
+        promote: b.promote,
+        graduate: b.graduate,
+      })),
+    });
+  } catch (error: any) {
+    console.error('Error fetching semester enrollments preview:', error);
+    return res.status(500).json({ error: 'Internal server error' });
+  }
+};
+
 export const getStudentSemestersForSemester = async (req: AuthRequest, res: Response) => {
   let { semesterId } = req.params;
   if (Array.isArray(semesterId)) semesterId = semesterId[0];
