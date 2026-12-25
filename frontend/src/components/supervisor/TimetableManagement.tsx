@@ -1,7 +1,8 @@
+import { semesters as loadSemesters, faculty as loadFaculty } from '../../services/resources';
 import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertCircle, CalendarDays, Check, CheckCircle2, ChevronRight, Clock3, Pencil, Plus, Save, Search, UserPlus, X } from 'lucide-react';
-import API from '../../services/api';
+import { AlertCircle, CalendarDays, Check, CheckCircle2, Clock3, Pencil, Plus, Save, Search, UserPlus, X } from 'lucide-react';
+import API, { apiMessage } from '../../services/api';
 import { DropdownSelect } from '../ui/DropdownSelect';
 import { STUDENT_PROGRAMS } from '../../constants/program';
 
@@ -44,6 +45,20 @@ const getSubjectColor = (subjectCode?: string | null) => {
   return subjectColors[hash % subjectColors.length];
 };
 
+interface ImportedPeriod {
+  day: string;
+  section: string;
+  semester: string;
+  subjectCode: string;
+  room?: string;
+  activityType?: string;
+  effectiveDate?: string;
+  startTime: string;
+  endTime: string;
+  facultyNames?: string[];
+  facultyUserIds?: string[];
+}
+
 interface SlotForm {
   day: string;
   slotIndex: string;
@@ -69,10 +84,10 @@ const emptyForm: SlotForm = {
 };
 
 export const TimetableManagement: React.FC = () => {
-  const [semesters, setSemesters] = useState<any[]>([]);
-  const [faculty, setFaculty] = useState<any[]>([]);
-  const [timetable, setTimetable] = useState<any[]>([]);
-  const [studentSemesters, setStudentSemesters] = useState<any[]>([]);
+  const [semesters, setSemesters] = useState<import("../../services/resources").Semester[]>([]);
+  const [faculty, setFaculty] = useState<import("../../types").User[]>([]);
+  const [timetable, setTimetable] = useState<{ day: string; slots: (Partial<SlotForm> | null)[] }[]>([]);
+  const [studentSemesters, setStudentSemesters] = useState<{ id: string; name: string }[]>([]);
   const [programs, setPrograms] = useState<string[]>([]);
   const [sections, setSections] = useState<string[]>([]);
   const [activeSemesterId, setActiveSemesterId] = useState<string>('');
@@ -93,10 +108,10 @@ export const TimetableManagement: React.FC = () => {
 
   // Import feature state
   const [importFile, setImportFile] = useState<File | null>(null);
-  const [importPreview, setImportPreview] = useState<any[]>([]);
+  const [importPreview, setImportPreview] = useState<ImportedPeriod[]>([]);
   const [subjectsNeedingConfiguration, setSubjectsNeedingConfiguration] = useState<Array<{ code: string; name: string; isNew?: boolean }>>([]);
   const [courseTypeSelections, setCourseTypeSelections] = useState<Record<string, string>>({});
-  const [importInvalidEntries, setImportInvalidEntries] = useState<any[]>([]);
+  const [importInvalidEntries, setImportInvalidEntries] = useState<{ entry?: ImportedPeriod; errors?: string[] }[]>([]);
   const [importLoading, setImportLoading] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
   const [importSuccess, setImportSuccess] = useState<boolean | null>(null);
@@ -132,35 +147,35 @@ export const TimetableManagement: React.FC = () => {
 
           // Also load semesters and faculty for dropdowns
           const [semesterResponse, facultyResponse] = await Promise.all([
-            API.get('/semesters'),
-            API.get('/auth/users?role=teacher,dean,principal,hod'),
+            loadSemesters(),
+            loadFaculty(),
           ]);
-          setSemesters(semesterResponse.data || []);
-          setFaculty(facultyResponse.data || []);
+          setSemesters(semesterResponse || []);
+          setFaculty(facultyResponse || []);
         } else {
           // Fallback: get all semesters and find the active one
-          const semesterResponse = await API.get('/semesters');
-          const activeSemester = (semesterResponse.data || []).find((s: any) => s.status === 'ACTIVE');
+          const semesterResponse = await loadSemesters();
+          const activeSemester = (semesterResponse || []).find(s => s.status === 'ACTIVE');
           if (activeSemester) {
             setActiveSemesterId(activeSemester.id);
           }
-          setSemesters(semesterResponse.data || []);
+          setSemesters(semesterResponse || []);
 
-          const facultyResponse = await API.get('/auth/users?role=teacher,dean,principal,hod');
-          setFaculty(facultyResponse.data || []);
+          const facultyResponse = await loadFaculty();
+          setFaculty(facultyResponse || []);
         }
       } catch (error) {
         console.error('Failed to load active semester:', error);
         // Fallback to loading all semesters
         Promise.all([
-          API.get('/semesters'),
-          API.get('/auth/users?role=teacher,dean,principal,hod'),
+          loadSemesters(),
+          loadFaculty(),
         ]).then(([semesterResponse, facultyResponse]) => {
-          setSemesters(semesterResponse.data || []);
-          setFaculty(facultyResponse.data || []);
+          setSemesters(semesterResponse || []);
+          setFaculty(facultyResponse || []);
 
           // Try to find active semester from the list
-          const activeSemester = (semesterResponse.data || []).find((s: any) => s.status === 'ACTIVE');
+          const activeSemester = (semesterResponse || []).find(s => s.status === 'ACTIVE');
           if (activeSemester) {
             setActiveSemesterId(activeSemester.id);
           }
@@ -199,7 +214,11 @@ export const TimetableManagement: React.FC = () => {
     };
   }, [selectedCell, saving]);
 
+  const timetableRequest = React.useRef(0);
+  const filterRequest = React.useRef(0);
   const loadStudentSemestersForSemester = async (semesterId: string) => {
+    const request = ++filterRequest.current;
+    timetableRequest.current++;
     if (!semesterId) {
       setStudentSemesters([]);
       setSelectedStudentSemester('');
@@ -212,16 +231,20 @@ export const TimetableManagement: React.FC = () => {
     }
     try {
       const response = await API.get(`/semesters/${semesterId}/student-semesters`);
+      if (request !== filterRequest.current) return;
       const data = response.data || [];
       setStudentSemesters(data);
       // Do not auto-select first student semester - let user choose
     } catch (error) {
-      console.error('Failed to load student semesters for semester:', error);
+      if (request !== filterRequest.current) return;
+      setMessage({ text: 'Unable to load student semesters. Please retry.', type: 'error' });
       setStudentSemesters([]);
     }
   };
 
   const loadProgramsForSemesterAndStudentSemester = async (semesterId: string, studentSemesterId: string) => {
+    const request = ++filterRequest.current;
+    timetableRequest.current++;
     if (!semesterId || !studentSemesterId) {
       setPrograms([]);
       setSelectedProgram('');
@@ -232,17 +255,21 @@ export const TimetableManagement: React.FC = () => {
     }
     try {
       const response = await API.get(`/semesters/${semesterId}/student-semesters/${studentSemesterId}/programs`);
+      if (request !== filterRequest.current) return;
       const data = response.data || [];
       // Keep every supported program selectable, including programs without
       // enrollments yet for this semester.
       setPrograms([...new Set([...STUDENT_PROGRAMS, ...data])]);
     } catch (error) {
-      console.error('Failed to load programs for semester and student semester:', error);
+      if (request !== filterRequest.current) return;
+      setMessage({ text: 'Unable to load programs. Please retry.', type: 'error' });
       setPrograms([]);
     }
   };
 
   const loadSectionsForSemesterStudentSemesterAndProgram = async (semesterId: string, studentSemesterId: string, program: string) => {
+    const request = ++filterRequest.current;
+    timetableRequest.current++;
     if (!semesterId || !studentSemesterId || !program) {
       setSections([]);
       setSelectedSection('');
@@ -251,6 +278,7 @@ export const TimetableManagement: React.FC = () => {
     }
     try {
       const response = await API.get(`/semesters/${semesterId}/student-semesters/${studentSemesterId}/programs/${program}/sections`);
+      if (request !== filterRequest.current) return;
       const sections = response.data || [];
       setSections(sections);
 
@@ -268,7 +296,8 @@ export const TimetableManagement: React.FC = () => {
         setTimetable([]);
       }
     } catch (error) {
-      console.error('Failed to load sections for semester, student semester, and program:', error);
+      if (request !== filterRequest.current) return;
+      setMessage({ text: 'Unable to load sections. Please retry.', type: 'error' });
       setSections([]);
       setSelectedSection('');
       setTimetable([]);
@@ -277,6 +306,7 @@ export const TimetableManagement: React.FC = () => {
 
   const fetchTimetable = async (semesterId: string, section: string) => {
     // Use the active semester ID for fetching timetable
+    const request = ++timetableRequest.current;
     const effectiveSemesterId = activeSemesterId || semesterId;
     // Section is required as classGroup for the timetable endpoint
     if (!effectiveSemesterId) {
@@ -291,17 +321,21 @@ export const TimetableManagement: React.FC = () => {
         queryParams += `&studentSemesterNumber=${selectedStudentSemester}`;
       }
       const response = await API.get(`/timetable/semester/${effectiveSemesterId}?${queryParams}`);
-      setTimetable(response.data || []);
+      if (request === timetableRequest.current) setTimetable(response.data || []);
     } catch (error) {
-      console.error('Failed to fetch timetable:', error);
+      if (request !== timetableRequest.current) return;
       setTimetable([]);
       setMessage({ text: 'Unable to load this class timetable.', type: 'error' });
     } finally {
-      setLoading(false);
+      if (request === timetableRequest.current) setLoading(false);
     }
   };
 
   const selectStudentSemester = async (studentSemesterId: string) => {
+    setLoading(false);
+    setTimetable([]);
+    setSections([]);
+    setPrograms([]);
     setSelectedStudentSemester(studentSemesterId);
     setSelectedProgram('');
     setSelectedSection('');
@@ -313,6 +347,9 @@ export const TimetableManagement: React.FC = () => {
   };
 
   const selectProgram = async (program: string) => {
+    setLoading(false);
+    setTimetable([]);
+    setSections([]);
     setSelectedProgram(program);
     setSelectedSection('');
     setSelectedCell(null);
@@ -368,8 +405,8 @@ export const TimetableManagement: React.FC = () => {
       });
       await fetchTimetable(activeSemesterId, selectedSection);
       setMessage({ text: 'Timetable updated successfully.', type: 'success' });
-    } catch (error: any) {
-      setMessage({ text: error.response?.data?.error || 'Unable to save timetable slot.', type: 'error' });
+    } catch (error) {
+      setMessage({ text: apiMessage(error, 'Unable to save timetable slot.'), type: 'error' });
     } finally {
       setSaving(false);
     }
@@ -419,7 +456,7 @@ export const TimetableManagement: React.FC = () => {
 
       const response = await API.post('/timetable/parse', formData);
       const data = response.data || {};
-      const entries: any[] = data.entries || [];
+      const entries: ImportedPeriod[] = data.entries || [];
       setImportPreview(entries);
       setSubjectsNeedingConfiguration(data.subjectsNeedingConfiguration || []);
       setCourseTypeSelections(Object.fromEntries(
@@ -447,15 +484,15 @@ export const TimetableManagement: React.FC = () => {
               initialResolutions[name] = {
                 id: matchedUserId,
                 name: matchedFaculty?.name || name,
-                email: matchedFaculty?.email,
+                email: matchedFaculty?.email ?? undefined,
               };
             }
           });
         }
       }
       setFacultyResolutions(initialResolutions);
-    } catch (error: any) {
-      setImportError(error.response?.data?.error || 'Failed to parse timetable');
+    } catch (error) {
+      setImportError(apiMessage(error, 'Failed to parse timetable'));
       setImportPreview([]);
       setSubjectsNeedingConfiguration([]);
       setCourseTypeSelections({});
@@ -482,7 +519,7 @@ export const TimetableManagement: React.FC = () => {
       const q = query.toLowerCase();
       const localMatches = faculty
         .filter(f => (f.name?.toLowerCase().includes(q) || f.email?.toLowerCase().includes(q)))
-        .map(f => ({ id: f.id, name: f.name, department: f.department, email: f.email }));
+        .map(f => ({ id: f.id, name: f.name, department: f.department ?? undefined, email: f.email ?? undefined }));
 
       const combined = [...similar];
       for (const m of localMatches) {
@@ -496,7 +533,7 @@ export const TimetableManagement: React.FC = () => {
       const q = query.toLowerCase();
       const localMatches = faculty
         .filter(f => (f.name?.toLowerCase().includes(q) || f.email?.toLowerCase().includes(q)))
-        .map(f => ({ id: f.id, name: f.name, department: f.department, email: f.email }));
+        .map(f => ({ id: f.id, name: f.name, department: f.department ?? undefined, email: f.email ?? undefined }));
       setFacultySearchResults(localMatches);
     } finally {
       setSearchingFaculty(false);
@@ -550,8 +587,8 @@ export const TimetableManagement: React.FC = () => {
         setCreateFacultyPassword('');
         setCreateFacultyDepartment('');
       }
-    } catch (err: any) {
-      setCreateFacultyError(err.response?.data?.error || 'Failed to create faculty member');
+    } catch (err) {
+      setCreateFacultyError(apiMessage(err, 'Failed to create faculty member'));
     } finally {
       setCreateFacultyLoading(false);
     }
@@ -620,9 +657,9 @@ export const TimetableManagement: React.FC = () => {
       if (activeSemesterId) {
         await fetchTimetable(activeSemesterId, selectedSection);
       }
-    } catch (error: any) {
+    } catch (error) {
       setImportSuccess(false);
-      setImportError(error.response?.data?.error || 'Failed to import timetable');
+      setImportError(apiMessage(error, 'Failed to import timetable'));
     } finally {
       setImportLoading(false);
     }

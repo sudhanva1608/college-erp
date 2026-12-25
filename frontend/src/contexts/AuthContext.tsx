@@ -1,49 +1,31 @@
-import { createContext, useContext, useState, ReactNode } from 'react';
+import { createContext, useContext, useSyncExternalStore, type ReactNode } from 'react';
+import { currentSession, setSession, subscribe, type Session } from '../services/session';
 import type { User } from '../types';
 
 interface AuthContextProps {
   user: User | null;
-  login: (user: User) => void;
+  login: (session: Session) => void;
   logout: () => void;
+  updateUser: (updates: Partial<User>) => void;
 }
 
 const AuthContext = createContext<AuthContextProps | undefined>(undefined);
 
-export const AuthProvider = ({ children }: { children: ReactNode }) => {
-  const [user, setUser] = useState<User | null>(() => {
-    const storedUser = sessionStorage.getItem('user');
-    if (!storedUser) return null;
-    try {
-      return JSON.parse(storedUser) as User;
-    } catch {
-      sessionStorage.removeItem('user');
-      return null;
-    }
-  });
-
-  const login = (userData: User) => {
-    setUser(userData);
-    // In a real app, you would save token to sessionStorage or cookies
-    sessionStorage.setItem('user', JSON.stringify(userData));
-  };
-
-  const logout = () => {
-    setUser(null);
-    sessionStorage.removeItem('user');
-    sessionStorage.removeItem('token');
-  };
-
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const session = useSyncExternalStore(subscribe, currentSession);
+  function updateUser(updates: Partial<User>) {
+    const current = currentSession();
+    if (current) setSession({ ...current, user: { ...current.user, ...updates } });
+  }
   return (
-    <AuthContext.Provider value={{ user, login, logout }}>
+    <AuthContext.Provider value={{ user: session?.user ?? null, login: setSession, logout: () => setSession(null), updateUser }}>
       {children}
     </AuthContext.Provider>
   );
-};
+}
 
-export const useAuth = () => {
+export function useAuth() {
   const context = useContext(AuthContext);
-  if (context === undefined) {
-    throw new Error('useAuth must be used within an AuthProvider');
-  }
+  if (!context) throw new Error('useAuth must be used within an AuthProvider');
   return context;
-};
+}

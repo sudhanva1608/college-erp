@@ -1,10 +1,12 @@
+import { semesters as loadSemesters, type Semester } from '../../services/resources';
+import { confirmAction } from '../../services/notifications';
 import React, { useState, useEffect } from 'react';
-import { Plus, Copy, Calendar, ShieldAlert, Edit2, ArrowUpCircle, User, AlertTriangle, Clock } from 'lucide-react';
-import API from '../../services/api';
+import { Plus, Copy, Calendar, ShieldAlert, Edit2, ArrowUpCircle, User, AlertTriangle } from 'lucide-react';
+import API, { apiMessage } from '../../services/api';
 import { DropdownSelect } from '../ui/DropdownSelect';
 
 export const SemesterManagement: React.FC = () => {
-  const [semesters, setSemesters] = useState<any[]>([]);
+  const [semesters, setSemesters] = useState<Semester[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -15,8 +17,8 @@ export const SemesterManagement: React.FC = () => {
   const [promoteSourceId, setPromoteSourceId] = useState<string>('');
   const [promoteTargetId, setPromoteTargetId] = useState<string>('');
   const [promotionPreview, setPromotionPreview] = useState<{
-    source: any;
-    target: any;
+    source: Semester;
+    target: Semester;
     totalStudents: number;
     willPromote: number;
     willGraduate: number;
@@ -59,9 +61,9 @@ export const SemesterManagement: React.FC = () => {
   const fetchSemesters = async () => {
     try {
       setLoading(true);
-      const response = await API.get('/semesters');
-      setSemesters(response.data || []);
-    } catch (err: any) {
+      const response = await loadSemesters();
+      setSemesters(response || []);
+    } catch (err) {
       console.error('Failed to fetch semesters:', err);
       setError('Failed to load semesters');
     } finally {
@@ -97,8 +99,13 @@ export const SemesterManagement: React.FC = () => {
         }
       }
 
+      const source = semesters.find(s => s.id === sourceId);
+      if (!source || !targetSemester) {
+        setError('Select valid source and target semesters.');
+        return;
+      }
       setPromotionPreview({
-        source: semesters.find(s => s.id === sourceId),
+        source,
         target: targetSemester,
         totalStudents: enrollments.length,
         willPromote,
@@ -109,15 +116,15 @@ export const SemesterManagement: React.FC = () => {
           graduate: b.graduate,
         })),
       });
-    } catch (err: any) {
-      setError(err.response?.data?.error || 'Failed to load promotion preview');
+    } catch (err) {
+      setError(apiMessage(err, 'Failed to load promotion preview'));
       setTimeout(() => setError(null), 5000);
     }
   };
 
   const handlePromoteExecute = async () => {
     if (!promoteSourceId || !promoteTargetId) return;
-    if (!window.confirm(
+    if (!await confirmAction(
       `WARNING: This will promote all students from "${promotionPreview?.source?.name}" to "${promotionPreview?.target?.name}".\n\n` +
       `${promotionPreview?.willPromote} students will advance one semester.\n` +
       `${promotionPreview?.willGraduate} students (semester 8) will be graduated/deactivated.\n\n` +
@@ -137,9 +144,9 @@ export const SemesterManagement: React.FC = () => {
       setPromoteTargetId('');
       setPromotionPreview(null);
       await fetchSemesters();
-    } catch (err: any) {
+    } catch (err) {
       console.error('Failed to promote students:', err);
-      setError(err.response?.data?.error || 'Failed to promote students');
+      setError(apiMessage(err, 'Failed to promote students'));
       setTimeout(() => setError(null), 5000);
     } finally {
       setPromotingSemesterId(null);
@@ -147,6 +154,12 @@ export const SemesterManagement: React.FC = () => {
   };
 
   const handleCreateSemester = async () => {
+    if (loading) return;
+    const form = newSemester;
+    if (!form.name.trim() || !form.startDate || !form.endDate || form.endDate < form.startDate) {
+      setError('Enter a semester name and a valid date range.');
+      return;
+    }
     try {
       setLoading(true);
       await API.post('/semesters', newSemester);
@@ -157,7 +170,7 @@ export const SemesterManagement: React.FC = () => {
         name: '', startDate: '', endDate: '', status: 'ACTIVE'
       });
       setTimeout(() => setSuccess(null), 3000);
-    } catch (err: any) {
+    } catch (err) {
       console.error('Failed to create semester:', err);
       setError('Failed to create semester');
       setTimeout(() => setError(null), 3000);
@@ -167,6 +180,12 @@ export const SemesterManagement: React.FC = () => {
   };
 
   const handleCopySemester = async () => {
+    if (loading) return;
+    const form = copySemesterData;
+    if (!form.name.trim() || !form.startDate || !form.endDate || form.endDate < form.startDate) {
+      setError('Enter a semester name and a valid date range.');
+      return;
+    }
     try {
       setLoading(true);
       await API.post(`/semesters/${copySemesterData.sourceSemesterId}/copy`, {
@@ -182,7 +201,7 @@ export const SemesterManagement: React.FC = () => {
         sourceSemesterId: '', name: '', startDate: '', endDate: '', status: 'ACTIVE'
       });
       setTimeout(() => setSuccess(null), 3000);
-    } catch (err: any) {
+    } catch (err) {
       console.error('Failed to copy semester:', err);
       setError('Failed to copy semester');
       setTimeout(() => setError(null), 3000);
@@ -192,6 +211,12 @@ export const SemesterManagement: React.FC = () => {
   };
 
   const handleEditSemester = async () => {
+    if (loading) return;
+    const form = editingSemester;
+    if (!form.name.trim() || !form.startDate || !form.endDate || form.endDate < form.startDate) {
+      setError('Enter a semester name and a valid date range.');
+      return;
+    }
     try {
       setLoading(true);
       await API.patch(`/semesters/${editingSemester.id}`, {
@@ -204,7 +229,7 @@ export const SemesterManagement: React.FC = () => {
       setShowEditModal(false);
       await fetchSemesters();
       setTimeout(() => setSuccess(null), 3000);
-    } catch (err: any) {
+    } catch (err) {
       console.error('Failed to update semester:', err);
       setError('Failed to update semester');
       setTimeout(() => setError(null), 3000);
@@ -220,7 +245,7 @@ export const SemesterManagement: React.FC = () => {
     setShowPromoteModal(true);
   };
 
-  const openEditModal = (sem: any) => {
+  const openEditModal = (sem: Semester) => {
     setEditingSemester({
       id: sem.id,
       name: sem.name,
@@ -363,7 +388,7 @@ export const SemesterManagement: React.FC = () => {
                   required
                 >
                   <option value="">Select source semester...</option>
-                  {semesters.map((sem: any) => (
+                  {semesters.map((sem: Semester) => (
                     <option key={sem.id} value={sem.id}>
                       {sem.name} ({sem.status})
                     </option>
@@ -649,7 +674,7 @@ export const SemesterManagement: React.FC = () => {
         {semesters.length > 0 ? (
           <>
           <div className="grid gap-3 p-4 md:hidden">
-            {semesters.map((sem: any) => (
+            {semesters.map((sem: Semester) => (
               <div key={sem.id} className="rounded-xl border border-gray-100 bg-gray-50/60 p-4">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
@@ -696,7 +721,7 @@ export const SemesterManagement: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="bg-white divide-y divide-gray-100">
-                {semesters.map((sem: any) => (
+                {semesters.map((sem: Semester) => (
                   <tr key={sem.id} className="hover:bg-gray-50/50 transition-colors">
                     <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">{sem.name}</td>
                     <td className="px-6 py-4 whitespace-nowrap text-sm">

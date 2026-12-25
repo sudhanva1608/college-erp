@@ -1,25 +1,34 @@
+import { ErrorState } from '../Feedback';
+import { notes as loadNotes, type Note } from '../../services/resources';
+import { notify, confirmAction } from '../../services/notifications';
 import React, { useState, useEffect } from 'react';
 import type { User } from '../../types';
 import API from '../../services/api';
 
 export const StudentNotes: React.FC<{ user: User }> = ({ user }) => {
-  const [notes, setNotes] = useState<Array<any>>([]); // Note shape
+  const [notes, setNotes] = useState<Note[]>([]); // Note shape
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   // Load notes from backend on mount
   useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setFailed(false);
     const fetchNotes = async () => {
       try {
-        const res = await API.get('/notes');
-        setNotes(res.data);
-      } catch (err: any) {
-        console.error('Error fetching notes:', err);
+        const res = await loadNotes();
+        if (active) setNotes(res);
+      } catch {
+        if (active) setFailed(true);
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     };
     fetchNotes();
-  }, []);
+    return () => { active = false; };
+  }, [attempt]);
 
   // Helper to download file
   const downloadFile = (base64: string, filename: string) => {
@@ -40,6 +49,7 @@ export const StudentNotes: React.FC<{ user: User }> = ({ user }) => {
     URL.revokeObjectURL(url);
   };
 
+  if (failed) return <ErrorState message="Unable to load notes." retry={() => setAttempt(n => n + 1)} />;
   if (loading) {
     return <div className="p-6 text-center">Loading notes...</div>;
   }
@@ -54,7 +64,7 @@ export const StudentNotes: React.FC<{ user: User }> = ({ user }) => {
             onClick={() => {
               // Navigate to teacher notes upload page via context? For simplicity, we could open a modal.
               // Here we just alert that they need to go to teacher dashboard.
-              alert('Please go to Teacher Dashboard to upload notes.');
+              notify('Please go to Teacher Dashboard to upload notes.', 'warning');
             }}
             className="w-full sm:w-auto min-h-11 px-4 py-2 bg-blue-600 text-white rounded-xl hover:bg-blue-700 transition"
           >
@@ -69,7 +79,7 @@ export const StudentNotes: React.FC<{ user: User }> = ({ user }) => {
         </p>
       ) : (
         <div className="space-y-4">
-          {notes.map((note: any) => (
+          {notes.map(note => (
             <div key={note.id} className="border rounded-xl p-4 bg-white shadow-sm">
               <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
                 <div className="min-w-0">
@@ -87,7 +97,7 @@ export const StudentNotes: React.FC<{ user: User }> = ({ user }) => {
                 <div className="flex flex-wrap gap-2 sm:ml-4 sm:justify-end">
                   {note.fileName && (
                     <button
-                      onClick={() => downloadFile(note.fileBase64, note.fileName)}
+                      onClick={() => downloadFile(note.fileBase64, note.fileName || 'note')}
                       className="min-h-10 px-3 py-2 bg-green-600 text-xs text-white rounded hover:bg-green-700 transition"
                     >
                       Download
@@ -97,13 +107,13 @@ export const StudentNotes: React.FC<{ user: User }> = ({ user }) => {
                   {user.role === 'teacher' && note.uploadedBy === user.name && (
                     <button
                       onClick={async () => {
-                        if (window.confirm('Delete this note?')) {
+                        if (await confirmAction('Delete this note?')) {
                           try {
                             await API.delete(`/notes/${note.id}`);
                             setNotes((prev) => prev.filter((n) => n.id !== note.id));
                           } catch (err) {
                             console.error(err);
-                            alert('Failed to delete note.');
+                            notify('Failed to delete note.', 'error');
                           }
                         }
                       }}

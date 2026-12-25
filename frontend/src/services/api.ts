@@ -1,4 +1,18 @@
 import axios from 'axios';
+import { currentSession, setSession, type Session } from './session';
+import { notify } from './notifications';
+
+export function apiMessage(error: unknown, fallback: string) {
+  if (!axios.isAxiosError<{ error?: string; message?: string }>(error)) return fallback;
+  const data = error.response?.data;
+  return data?.error || data?.message || fallback;
+}
+
+export async function signIn(credentials: { email: string; password: string } | { username: string; password: string }) {
+  const { data } = await API.post<Session>('username' in credentials ? '/admin/login' : '/auth/login', credentials);
+  if (!data?.token || !data.user?.id) throw new Error('Invalid sign-in response');
+  return data;
+}
 
 const API = axios.create({
   // Use relative /api — Vite dev proxy forwards to backend:5001.
@@ -7,8 +21,8 @@ const API = axios.create({
 
 API.interceptors.request.use(
   (config) => {
-    const token = sessionStorage.getItem('token');
-    if (token) {
+    const token = currentSession()?.token;
+    if (token && !config.url?.endsWith('/login')) {
       config.headers.Authorization = `Bearer ${token}`;
     }
     return config;
@@ -19,9 +33,15 @@ API.interceptors.request.use(
 API.interceptors.response.use(
   response => response,
   error => {
-    if (error.response?.status === 401) {
-      sessionStorage.removeItem('token');
-      sessionStorage.removeItem('user');
+    const status = error.response?.status;
+    const session = currentSession();
+    if (session && error.config?.headers?.Authorization === `Bearer ${session.token}`) {
+      if (status === 401) {
+        setSession(null);
+        notify('Your session expired. Please sign in again.', 'error');
+      } else if (status === 403) {
+        notify(apiMessage(error, 'You do not have permission for this action.'), 'error');
+      }
     }
     return Promise.reject(error);
   },

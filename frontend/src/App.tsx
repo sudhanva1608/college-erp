@@ -1,125 +1,64 @@
-import React, { useState } from 'react';
-import { BrowserRouter, Routes, Route, Navigate, Outlet } from 'react-router-dom';
-import type { User } from './types';
+import { lazy, Suspense } from 'react';
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { FacultyLoginPage, StudentLoginPage } from './components/LoginPages';
-import { StudentDashboard } from './components/student/StudentDashboard';
-import { TeacherDashboard } from './components/teacher/TeacherDashboard';
-import { SupervisorDashboard } from './components/supervisor/SupervisorDashboard';
-import { AdminLoginPage, AdminPortal } from './components/AdminPortal';
+import { Feedback, LoadingState } from './components/Feedback';
 
+const StudentDashboard = lazy(() => import('./components/student/StudentDashboard').then(m => ({ default: m.StudentDashboard })));
+const TeacherDashboard = lazy(() => import('./components/teacher/TeacherDashboard').then(m => ({ default: m.TeacherDashboard })));
+const SupervisorDashboard = lazy(() => import('./components/supervisor/SupervisorDashboard').then(m => ({ default: m.SupervisorDashboard })));
+const AdminPortal = lazy(() => import('./components/AdminPortal').then(m => ({ default: m.AdminPortal })));
+const AdminLoginPage = lazy(() => import('./components/AdminPortal').then(m => ({ default: m.AdminLoginPage })));
 
-// Auth context
-const AuthContext = React.createContext<{
-  user: User | null;
-  login: (user: User) => void;
-  logout: () => void;
-}>({
-  user: null,
-  login: () => {},
-  logout: () => {}
-});
-
-export const useAuth = () => React.useContext(AuthContext);
-
-export const App: React.FC = () => {
-  const [user, setUser] = useState<User | null>(() => {
-    const stored = sessionStorage.getItem('user');
-    if (stored) {
-      try {
-        return JSON.parse(stored);
-      } catch (e) {
-        sessionStorage.removeItem('user');
-        return null;
-      }
-    }
-    return null;
-  });
-
-  const login = (userData: User) => {
-    setUser(userData);
-    // In a real app, you would save token to sessionStorage or cookies
-    sessionStorage.setItem('user', JSON.stringify(userData));
-  };
-
-  const logout = () => {
-    setUser(null);
-    sessionStorage.removeItem('user');
-    sessionStorage.removeItem('token');
-  };
-
-  const updateCurrentUser = (updates: Partial<User>) => {
-    setUser((currentUser) => {
-      if (!currentUser) return currentUser;
-      const updatedUser = { ...currentUser, ...updates };
-      sessionStorage.setItem('user', JSON.stringify(updatedUser));
-      return updatedUser;
-    });
-  };
-
-  const StudentOnlyRoute = ({ children }: { children: React.ReactNode }) => {
-    if (!user || user.role !== 'student') {
-      return <Navigate to="/login" replace />;
-    }
-    return children;
-  };
-
-  const TeacherOnlyRoute = ({ children }: { children: React.ReactNode }) => {
-    if (!user || user.role !== 'teacher') {
-      return <Navigate to="/facultylogin" replace />;
-    }
-    return children;
-  };
-
-  const SupervisorOnlyRoute = ({ children }: { children: React.ReactNode }) => {
-    if (!user || !(user.role === 'dean' || user.role === 'principal' || user.role === 'hod')) {
-      return <Navigate to="/facultylogin" replace />;
-    }
-    return children;
-  };
-  const AdminOnlyRoute = ({ children }: { children: React.ReactNode }) => {
-    if (!user || (user.role as string) !== 'admin') return <Navigate to="/adminLogin" replace />;
-    return children;
-  };
-
-  return (
-    <AuthContext.Provider value={{ user, login, logout }}>
-      <BrowserRouter>
-        <Routes>
-          {/* Public routes */}
-          <Route path="/login" element={<StudentLoginPage onLogin={login} />} />
-          <Route path="/facultylogin" element={<FacultyLoginPage onLogin={login} />} />
-          <Route path="/adminLogin" element={<AdminLoginPage onLogin={login} />} />
-                    <Route path="/login/teacher" element={<Navigate to="/facultylogin" replace />} />
-          <Route path="/login/dean" element={<Navigate to="/facultylogin" replace />} />
-          <Route path="/login/principal" element={<Navigate to="/facultylogin" replace />} />
-
-          {/* Redirect root to student login */}
-          <Route path="/" element={<Navigate to="/login" replace />} />
-
-          {/* Student protected routes */}
-          <Route element={<StudentOnlyRoute><Outlet /></StudentOnlyRoute>}>
-            <Route path="/student/*" element={<StudentDashboard user={user!} onLogout={logout} />} />
-          </Route>
-
-          {/* Teacher protected routes */}
-          <Route element={<TeacherOnlyRoute><Outlet /></TeacherOnlyRoute>}>
-            <Route path="/teacher/*" element={<TeacherDashboard user={user!} onLogout={logout} />} />
-          </Route>
-
-          {/* Supervisor protected routes (Dean, Principal) */}
-          <Route element={<SupervisorOnlyRoute><Outlet /></SupervisorOnlyRoute>}>
-            <Route path="/supervisor/*" element={<SupervisorDashboard user={user!} onLogout={logout} onUserUpdated={updateCurrentUser} />} />
-          </Route>
-          <Route element={<AdminOnlyRoute><Outlet /></AdminOnlyRoute>}>
-            <Route path="/admin/*" element={<AdminPortal onLogout={logout} />} />
-          </Route>
-
-          {/* Catch-all redirect to login */}
-          <Route path="*" element={<Navigate to="/login" replace />} />
-        </Routes>
-      </BrowserRouter>
-    </AuthContext.Provider>
-  );
+const portals = {
+  student: { roles: ['student'], login: '/login' },
+  teacher: { roles: ['teacher'], login: '/facultylogin' },
+  supervisor: { roles: ['dean', 'principal', 'hod'], login: '/facultylogin' },
+  admin: { roles: ['admin'], login: '/adminLogin' },
 };
+
+export function ProtectedRoute({ portal }: { portal: keyof typeof portals }) {
+  const { user, logout, updateUser } = useAuth();
+  const { roles, login } = portals[portal];
+  if (!user || !roles.includes(user.role)) return <Navigate to={login} replace />;
+  switch (portal) {
+    case 'student': return <StudentDashboard user={user} onLogout={logout} />;
+    case 'teacher': return <TeacherDashboard user={user} onLogout={logout} />;
+    case 'supervisor': return <SupervisorDashboard user={user} onLogout={logout} onUserUpdated={updateUser} />;
+    case 'admin': return <AdminPortal onLogout={logout} />;
+  }
+}
+
+export function AppRoutes() {
+  const { login } = useAuth();
+  return (
+    <Suspense fallback={<LoadingState />}>
+      <Routes>
+        <Route path="/login" element={<StudentLoginPage onLogin={login} />} />
+        <Route path="/facultylogin" element={<FacultyLoginPage onLogin={login} />} />
+        <Route path="/adminLogin" element={<AdminLoginPage onLogin={login} />} />
+        {['teacher', 'dean', 'principal'].map(role =>
+          <Route key={role} path={`/login/${role}`} element={<Navigate to="/facultylogin" replace />} />
+        )}
+        {(Object.keys(portals) as Array<keyof typeof portals>).map(portal =>
+          <Route key={portal} path={`/${portal}/*`} element={<ProtectedRoute portal={portal} />} />
+        )}
+        <Route path="*" element={<Navigate to="/login" replace />} />
+      </Routes>
+    </Suspense>
+  );
+}
+
+export function App() {
+  return (
+    <AuthProvider>
+      <BrowserRouter>
+        <a className="skip-link" href="#content">Skip to content</a>
+        <AppRoutes />
+        <Feedback />
+      </BrowserRouter>
+    </AuthProvider>
+  );
+}
 
 export default App;

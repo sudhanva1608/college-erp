@@ -1,8 +1,14 @@
-import { useEffect, useState } from 'react';
+import { useResource } from '../../hooks/useResource';
+import { ErrorState, LoadingState } from '../Feedback';
+import { attendance, timetable as loadTimetable, announcements as loadAnnouncements, type DaySchedule, type TimetableSlot } from '../../services/resources';
 import { BarChart2, AlertTriangle, Clock, Info, MapPin, ArrowRight } from 'lucide-react';
 import type { User } from '../../types';
 import { getTimeBasedGreeting } from '../../utils/greeting';
-import API from '../../services/api';
+type Period = TimetableSlot & { subject?: string | null; slotIndex: number; day: string };
+const loadDashboard = async () => {
+  const [subjectAttendance, timetable, announcements] = await Promise.all([attendance(), loadTimetable(), loadAnnouncements()]);
+  return { subjectAttendance, timetable, announcements };
+};
 
 const AttendanceBadge = ({ percent }: { percent: number }) => {
   if (percent >= 85) return <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-green-100 text-green-700">Good</span>;
@@ -18,87 +24,24 @@ interface Props {
 export const StudentHome: React.FC<Props> = ({ user, onNavigate }) => {
   const studentUsn = (user.email || '—').toUpperCase();
 
-  const [subjectAttendance, setSubjectAttendance] = useState<Array<{
-    name: string;
-    code: string;
-    present: number;
-    total: number;
-  }>>([]);
-
-  const [timetable, setTimetable] = useState<any[]>([]);
-  const [currentPeriod, setCurrentPeriod] = useState<{
-    subject: string | null;
-    room: string | null;
-    time: string | null
-  }>({ subject: null, room: null, time: null });
-  const [nextClass, setNextClass] = useState<{
-    subject: string | null;
-    room: string | null;
-    time: string | null
-  }>({ subject: null, room: null, time: null });
-  const [announcements, setAnnouncements] = useState<Array<any>>([]);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    const fetchStudentData = async () => {
-      setLoading(true);
-
-      try {
-        // Fetch attendance data
-        const attendanceResponse = await API.get('/attendance/student');
-        setSubjectAttendance(attendanceResponse.data);
-
-        // Fetch timetable data
-        const timetableResponse = await API.get('/timetable/student');
-        setTimetable(timetableResponse.data);
-
-        // Fetch announcements data
-        const announcementsResponse = await API.get('/announcements');
-        setAnnouncements(announcementsResponse.data);
-
-        // Process data for current/next class and attendance risk
-        processStudentData(timetableResponse.data);
-      } catch (err: any) {
-        console.error('Failed to load student data:', err);
-        // Handle API errors gracefully - show empty states instead of error messages
-        setSubjectAttendance([]);
-        setTimetable([]);
-        setAnnouncements([]);
-        processStudentData([]); // Process empty data to show clean empty states
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    fetchStudentData();
-  }, []);
-
-  const processStudentData = (timetableData: any[]) => {
-    // Process timetable for current and next class
-    if (timetableData.length > 0) {
-      const { current, next } = getCurrentAndNextClass(timetableData);
-      setCurrentPeriod(current);
-      setNextClass(next);
-    } else {
-      // Empty states for timetable data
-      setCurrentPeriod({ subject: null, room: null, time: null });
-      setNextClass({ subject: null, room: null, time: null });
-    }
-  };
+  const { data, loading, error, retry } = useResource(loadDashboard, {
+    subjectAttendance: [], timetable: [], announcements: [],
+  }, 'Unable to load the student dashboard.');
+  const { subjectAttendance, timetable, announcements } = data;
 
   // Helper function to get current and next class based on timetable and current time
-  const getCurrentAndNextClass = (timetable: any[]) => {
+  const getCurrentAndNextClass = (timetable: DaySchedule[]) => {
     // /timetable/student returns one day object per weekday, with periods nested
     // under `slots`; normalize that response before comparing period indexes.
-    const periodSlots = timetable.flatMap((day: any) =>
+    const periodSlots = timetable.flatMap<Period>(day =>
       Array.isArray(day.slots)
-        ? day.slots.flatMap((slot: any, slotIndex: number) => slot ? [{
+        ? day.slots.flatMap((slot, slotIndex) => slot ? [{
             ...slot,
             day: day.day,
             slotIndex,
-            subject: slot.subject ?? slot.subjectCode ?? null,
+            subject: (slot as TimetableSlot & { subject?: string }).subject ?? slot.subjectCode ?? null,
           }] : [])
-        : [day],
+        : [day as unknown as Period],
     );
 
     // Get current day and time in IST
@@ -149,7 +92,7 @@ export const StudentHome: React.FC<Props> = ({ user, onNavigate }) => {
     // Get current class
     let currentClass: { subject: string | null; room: string | null; time: string | null } = { subject: null, room: null, time: null };
     if (currentPeriodIndex >= 0) {
-      const daySlots = periodSlots.filter((slot: any) =>
+      const daySlots = periodSlots.filter(slot =>
         slot.day.toLowerCase() === currentDay.toLowerCase() &&
         slot.slotIndex === currentPeriodIndex
       );
@@ -173,7 +116,7 @@ export const StudentHome: React.FC<Props> = ({ user, onNavigate }) => {
         const [startTime, endTime] = PERIOD_TIMES[i];
         if (!startTime || !endTime) continue; // Skip break/lunch periods
 
-        const daySlots = periodSlots.filter((slot: any) =>
+        const daySlots = periodSlots.filter(slot =>
           slot.day.toLowerCase() === currentDay.toLowerCase() &&
           slot.slotIndex === i
         );
@@ -207,7 +150,7 @@ export const StudentHome: React.FC<Props> = ({ user, onNavigate }) => {
           const [startTime, endTime] = PERIOD_TIMES[i];
           if (!startTime || !endTime) continue; // Skip break/lunch periods
 
-          const daySlots = periodSlots.filter((slot: any) =>
+          const daySlots = periodSlots.filter(slot =>
             slot.day.toLowerCase() === nextDay.toLowerCase() &&
             slot.slotIndex === i
           );
@@ -237,13 +180,9 @@ export const StudentHome: React.FC<Props> = ({ user, onNavigate }) => {
     (day) => Array.isArray(day.slots) && day.slots.some(Boolean),
   );
 
-  if (loading) {
-    return (
-      <div className="p-6 text-center text-gray-500 font-medium">
-        Loading dashboard...
-      </div>
-    );
-  }
+  if (loading) return <LoadingState />;
+  if (error) return <ErrorState message={error} retry={retry} />;
+  const { current: currentPeriod, next: nextClass } = getCurrentAndNextClass(timetable);
 
   return (
     <div className="space-y-5 sm:space-y-7">

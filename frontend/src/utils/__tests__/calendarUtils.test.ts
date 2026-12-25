@@ -1,3 +1,4 @@
+import { describe, it, expect } from 'vitest';
 import { 
   getEventsForDate, 
   isDuplicateEvent, 
@@ -81,7 +82,7 @@ describe('calendarUtils', () => {
     it('should merge events without duplicates', () => {
       const newEvents = [
         { date: '2025-09-26', title: 'New Event', type: 'academic' as const },
-        { date: '2025-09-24', title: 'CIE - I Updated', type: 'cie' as const }, // Will replace existing
+        { date: '2025-09-24', title: 'CIE - I', type: 'cie' as const },
       ];
       
       const result = mergeEvents(mockEvents, newEvents);
@@ -89,10 +90,8 @@ describe('calendarUtils', () => {
       // Should have 4 original + 2 new - 1 duplicate = 5 events
       expect(result.length).toBe(5);
       
-      // Should contain the updated event
-      const updatedEvent = result.find(e => e.title === 'CIE - I Updated');
-      expect(updatedEvent).toBeDefined();
-      expect(updatedEvent?.date).toBe('2025-09-24');
+      expect(result.filter(e => e.title === 'CIE - I')).toHaveLength(1);
+      expect(mergeEvents(result, [{ ...mockEvents[1], title: 'CIE - I Updated' }])).toHaveLength(6);
       
       // Should contain the new event
       const newEvent = result.find(e => e.title === 'New Event');

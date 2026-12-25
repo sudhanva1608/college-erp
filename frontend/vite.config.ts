@@ -1,4 +1,4 @@
-import { defineConfig } from 'vite'
+import { defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
@@ -14,28 +14,14 @@ export default defineConfig({
       },
     },
   },
+  test: { environment: 'jsdom', globals: true, include: ['src/**/*.test.{ts,tsx}'] },
   build: {
-    chunkSizeWarningLimit: 1500, // Increased to suppress warning for the heavy vendor-utils chunk
-    rollupOptions: {
+    rolldownOptions: {
       output: {
-        manualChunks(id) {
-          if (id.includes('node_modules')) {
-            if (id.includes('react') || id.includes('react-dom') || id.includes('react-router-dom')) {
-              return 'vendor-react';
-            }
-            if (id.includes('@mui') || id.includes('@emotion')) {
-              return 'vendor-mui';
-            }
-            if (id.includes('jspdf') || id.includes('xlsx') || id.includes('docx') || id.includes('file-saver') || id.includes('axios')) {
-              return 'vendor-utils';
-            }
-            if (id.includes('lucide-react')) {
-              return 'vendor-icons';
-            }
-            return 'vendor-core'; // all other dependencies
-          }
-        }
-      }
-    }
-  }
+        codeSplitting: {
+          groups: [{ name: 'spreadsheet', test: /@syncfusion/, maxSize: 450000 }],
+        },
+      },
+    },
+  },
 })

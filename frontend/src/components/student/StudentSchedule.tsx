@@ -1,6 +1,8 @@
 import { useMemo, useState, useEffect } from 'react';
 import { Info } from 'lucide-react';
-import API from '../../services/api';
+import { useResource } from '../../hooks/useResource';
+import { timetable } from '../../services/resources';
+import { ErrorState, LoadingState } from '../Feedback';
 import { CALENDAR_EVENTS } from '../../data/academicCalendar';
 
 // Restore the original pastel timetable styling with a consistent color per subject.
@@ -20,18 +22,6 @@ const getSubjectColor = (subjectCode: string | null | undefined) => {
   return subjectPalette[paletteIndex];
 };
 
-const defaultColor = { bg: 'bg-gray-50', text: 'text-gray-600', border: 'border-gray-100', borderLeft: 'border-l-gray-300', timeColor: 'text-gray-500' };
-
-interface ScheduleSlot {
-  subjectCode: string | null;
-  activityType: string | null;
-  room: string | null;
-}
-
-interface DaySchedule {
-  day: string;
-  slots: (ScheduleSlot | null)[];
-}
 
 const timeHeaders = [
   { label: '8:30–9:30', type: 'class' as const },
@@ -64,9 +54,7 @@ interface StudentScheduleProps {
 }
 
 export const StudentSchedule: React.FC<StudentScheduleProps> = ({ classGroup }) => {
-  const [schedule, setSchedule] = useState<DaySchedule[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const { data: schedule, loading, error, retry } = useResource(timetable, [], 'Unable to load timetable.');
   const [now, setNow] = useState(() => new Date());
 
   useEffect(() => {
@@ -74,20 +62,6 @@ export const StudentSchedule: React.FC<StudentScheduleProps> = ({ classGroup }) 
     return () => window.clearInterval(intervalId);
   }, []);
 
-  useEffect(() => {
-    const fetchTimetable = async () => {
-      try {
-        const res = await API.get('/timetable/student');
-        setSchedule(res.data);
-      } catch (err: any) {
-        console.error(err);
-        setError('Failed to load timetable.');
-      } finally {
-        setLoading(false);
-      }
-    };
-    fetchTimetable();
-  }, []);
 
   const todayIndex = useMemo(() => {
     const dayOfWeek = now.getDay(); // 0=Sun, 1=Mon, ..., 5=Fri, 6=Sat
@@ -110,13 +84,8 @@ export const StudentSchedule: React.FC<StudentScheduleProps> = ({ classGroup }) 
     });
   }, [now]);
 
-  if (loading) {
-    return <div className="p-6 text-center text-gray-500 font-medium">Loading timetable...</div>;
-  }
-
-  if (error) {
-    return <div className="p-6 text-center text-red-500 font-medium">{error}</div>;
-  }
+  if (loading) return <LoadingState />;
+  if (error) return <ErrorState message={error} retry={retry} />;
 
   if (schedule.length === 0) {
     return <div className="p-6 text-center text-gray-500 font-medium">No timetable schedule loaded.</div>;
@@ -301,7 +270,7 @@ export const StudentSchedule: React.FC<StudentScheduleProps> = ({ classGroup }) 
 
       {/* ── Weekly Schedule Table ── */}
       <div className="hidden md:block bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto" role="region" aria-label="Marks breakdown" tabIndex={0}>
           <table className="w-full min-w-[900px] border-collapse">
             {/* Header Row */}
             <thead>

@@ -1,7 +1,10 @@
-import { useState, useEffect } from 'react';
+import { ErrorState } from '../Feedback';
+import { teachingSubjects, type TeachingSubject } from '../../services/resources';
+import { notify } from '../../services/notifications';
+import { useState, useEffect, useRef } from 'react';
 import { Save, CheckCircle2, Download, Upload } from 'lucide-react';
 import API from '../../services/api';
-import { parseExcelFile } from '../../utils/excelParser';
+const parseExcelFile = (file: File) => import('../../utils/excelParser').then(m => m.parseExcelFile(file));
 import { DropdownSelect } from '../ui/DropdownSelect';
 
 const STANDALONE_ASSESSMENTS = [
@@ -21,12 +24,6 @@ const INTEGRATED_ASSESSMENTS = [
 
 type MarksMap = Record<string, string>; // Maps roll -> score string
 
-interface SubjectItem {
-  code: string;
-  name: string;
-  classGroup: string;
-  type?: string;
-}
 
 interface StudentMarkItem {
   roll: string;
@@ -43,7 +40,7 @@ const getStudentInitials = (name: string) => {
 };
 
 export const TeacherMarks: React.FC = () => {
-  const [subjects, setSubjects] = useState<SubjectItem[]>([]);
+  const [subjects, setSubjects] = useState<TeachingSubject[]>([]);
   const [selectedClass, setSelectedClass] = useState('');
   const [selectedAssessment, setSelectedAssessment] = useState('cie1');
   const [students, setStudents] = useState<StudentMarkItem[]>([]);
@@ -52,32 +49,42 @@ export const TeacherMarks: React.FC = () => {
   const [saving, setSaving] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [attempt, setAttempt] = useState(0);
 
   // Fetch subjects taught by the teacher
   useEffect(() => {
     const fetchSubjects = async () => {
       try {
-        const res = await API.get('/timetable/teacher-subjects');
-        setSubjects(res.data);
-        if (res.data.length > 0) {
-          setSelectedClass(`${res.data[0].code}|${res.data[0].classGroup}`);
+        const res = await teachingSubjects();
+        setSubjects(res);
+        if (res.length > 0) {
+          setSelectedClass(`${res[0].code}|${res[0].classGroup}`);
         }
       } catch (err) {
-        console.error('Error fetching teacher subjects:', err);
+        setError('Unable to load assigned subjects.');
       } finally {
         setLoading(false);
       }
     };
     fetchSubjects();
-  }, []);
+  }, [attempt]);
 
   // Fetch student marks roster when class or assessment type changes
+  const rosterRequest = useRef(0);
+  const [rosterLoading, setRosterLoading] = useState(false);
   const fetchMarksRoster = async () => {
     if (!selectedClass || !selectedAssessment) return;
+    const request = ++rosterRequest.current;
+    setRosterLoading(true);
+    setStudents([]);
+    setMarks({});
+    setSaved(false);
     try {
       const selectedSubject = subjects.find((subject) => `${subject.code}|${subject.classGroup}` === selectedClass);
       if (!selectedSubject) return;
-      const res = await API.get(`/marks/teacher/${encodeURIComponent(selectedSubject.code)}/${selectedAssessment}?classGroup=${encodeURIComponent(selectedSubject.classGroup)}`);
+      const res = await API.get<{ students: StudentMarkItem[] }>(`/marks/teacher/${encodeURIComponent(selectedSubject.code)}/${selectedAssessment}?classGroup=${encodeURIComponent(selectedSubject.classGroup)}`);
+      if (request !== rosterRequest.current) return;
       const roster = [...res.data.students].sort((a: StudentMarkItem, b: StudentMarkItem) =>
         a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) ||
         (a.usn || '').localeCompare(b.usn || '', undefined, { sensitivity: 'base' }) ||
@@ -90,13 +97,16 @@ export const TeacherMarks: React.FC = () => {
         )
       );
     } catch (err) {
-      console.error('Error fetching marks roster:', err);
+      if (request === rosterRequest.current) setError('Unable to load the marks roster.');
+    } finally {
+      if (request === rosterRequest.current) setRosterLoading(false);
     }
   };
 
   useEffect(() => {
     fetchMarksRoster();
-  }, [selectedClass, selectedAssessment, subjects]);
+    return () => { rosterRequest.current++; };
+  }, [selectedClass, selectedAssessment, subjects, attempt]);
 
   const currentSubject = subjects.find((subject) => `${subject.code}|${subject.classGroup}` === selectedClass);
   const activeAssessments = currentSubject?.type === 'INTEGRATED'
@@ -179,7 +189,7 @@ export const TeacherMarks: React.FC = () => {
 
           setMarks(newMarks);
           setSaved(false);
-          alert(`Successfully imported ${matchCount} student marks from Excel sheet!`);
+          notify(`Successfully imported ${matchCount} student marks from Excel sheet!`, 'success');
           return;
         }
 
@@ -224,16 +234,16 @@ export const TeacherMarks: React.FC = () => {
         const summary = Object.entries(savedByType)
           .map(([type, count]) => `${type}: ${count}`)
           .join(', ') || 'no matching columns';
-        alert(`Marks imported and saved to the system (${summary}).`);
+        notify(`Marks imported and saved to the system (${summary}).`, 'success');
       } catch (err) {
         console.error('Error importing Excel marks:', err);
-        alert('Failed to import marks. Ensure the sheet has Roll No / USN and recognized columns (CIE-1, CIE-2, CIE-3, Assignment, Lab).');
+        notify('Failed to import marks. Ensure the sheet has Roll No / USN and recognized columns (CIE-1, CIE-2, CIE-3, Assignment, Lab).', 'error');
       }
       // Reset file input value to allow re-upload of same file
       e.target.value = '';
     }).catch((err) => {
       console.error('Error parsing Excel file:', err);
-      alert('Failed to parse Excel file. Please ensure it has Roll No and Marks columns.');
+      notify('Failed to parse Excel file. Please ensure it has Roll No and Marks columns.', 'error');
       e.target.value = '';
     });
   };
@@ -251,21 +261,21 @@ export const TeacherMarks: React.FC = () => {
       const url = window.URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = `${(currentSubject?.code || selectedClass).replace(/[^a-z0-9]+/gi, '-')}-marks.xlsx`;
+      link.download = `${selectedClass.replace(/[^a-z0-9]+/gi, '-')}-marks.xlsx`;
       document.body.appendChild(link);
       link.click();
       link.remove();
       window.URL.revokeObjectURL(url);
     } catch (err) {
       console.error('Error exporting marks to Excel:', err);
-      alert('Failed to export Excel sheet.');
+      notify('Failed to export Excel sheet.', 'error');
     } finally {
       setExporting(false);
     }
   };
 
   const handleSave = async () => {
-    if (!selectedClass) return;
+    if (!selectedClass || saving || rosterLoading || !students.length) return;
     setSaving(true);
     try {
       const records = Object.entries(marks).map(([roll, scoreStr]) => ({
@@ -284,7 +294,7 @@ export const TeacherMarks: React.FC = () => {
       setSaved(true);
     } catch (err) {
       console.error('Error saving marks:', err);
-      alert('Failed to save marks.');
+      notify('Failed to save marks.', 'error');
     } finally {
       setSaving(false);
     }
@@ -302,14 +312,14 @@ export const TeacherMarks: React.FC = () => {
       const url = window.URL.createObjectURL(new Blob([response.data], { type: 'application/pdf' }));
       const link = document.createElement('a');
       link.href = url;
-      link.download = `${selectedClass}-${selectedAssessment}-marks.pdf`;
+      link.download = `${selectedClass.replace(/[^a-z0-9]+/gi, '-')}-${selectedAssessment}-marks.pdf`;
       document.body.appendChild(link);
       link.click();
       link.remove();
       window.URL.revokeObjectURL(url);
     } catch (err) {
       console.error('Error exporting marks:', err);
-      alert('Failed to export marks.');
+      notify('Failed to export marks.', 'error');
     } finally {
       setExporting(false);
     }
@@ -321,7 +331,11 @@ export const TeacherMarks: React.FC = () => {
     return vals.length ? Math.round(vals.reduce((a, b) => a + b, 0) / vals.length * 10) / 10 : null;
   })();
 
-  if (loading) {
+  if (error) return <ErrorState message={error} retry={() => {
+    setError('');
+    setAttempt(n => n + 1);
+  }} />;
+  if (loading || rosterLoading) {
     return <div className="p-6 text-center text-gray-500 font-medium">Loading subjects...</div>;
   }
 
@@ -338,7 +352,7 @@ export const TeacherMarks: React.FC = () => {
           <div>
             <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">Class</label>
             <div className="relative">
-              <DropdownSelect
+              <DropdownSelect ariaLabel="Class"
                 value={selectedClass}
                 onChange={(e: React.ChangeEvent<HTMLSelectElement>) => { setSelectedClass(e.target.value); setSaved(false) }}
                 className="w-full appearance-none px-4 py-2.5 rounded-xl border border-gray-200 text-sm text-gray-900 bg-gray-50 focus:outline-none focus:border-blue-500 pr-10"
@@ -353,6 +367,7 @@ export const TeacherMarks: React.FC = () => {
               {activeAssessments.map(a => (
                 <button
                   key={a.id}
+                  aria-pressed={a.id === selectedAssessment}
                   onClick={() => { setSelectedAssessment(a.id); setSaved(false) }}
                   className={`px-4 py-2 rounded-xl text-sm font-semibold border ${
                     selectedAssessment === a.id
@@ -390,7 +405,7 @@ export const TeacherMarks: React.FC = () => {
       <div className="flex flex-col gap-3 rounded-2xl border border-gray-100 bg-white p-4 shadow-sm sm:flex-row sm:flex-wrap sm:items-center">
         <button
           onClick={handleSave}
-          disabled={saving || saved}
+          disabled={saving || saved || rosterLoading || !students.length}
           className={`flex w-full items-center justify-center gap-2 rounded-xl border px-5 py-2.5 text-sm font-semibold transition-colors sm:w-auto ${
             saved
               ? 'border-emerald-200 bg-emerald-100 text-emerald-800'
@@ -471,6 +486,7 @@ export const TeacherMarks: React.FC = () => {
                   )}
                   <input
                     type="number"
+                    aria-label={`${assessment.label} for ${s.name} (${s.roll})`}
                     min={0}
                     max={assessment.max}
                     value={val}

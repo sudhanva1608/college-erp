@@ -1,14 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import { Activity, AlertTriangle, CheckCircle2, Download, LogOut, Upload, FileText, Eye, EyeOff, ArrowLeft } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
-import API from '../services/api';
-import { StudentManagement } from './supervisor/StudentManagement';
-import { FacultyManagement } from './supervisor/FacultyManagement';
-import { BacklogsManagement } from './supervisor/BacklogsManagement';
+import { useLocation, useNavigate } from 'react-router-dom';
+import API, { signIn, apiMessage } from '../services/api';
+import type { Session } from '../services/session';
+const StudentManagement = React.lazy(() => import('./supervisor/StudentManagement').then(m => ({ default: m.StudentManagement })));
+const FacultyManagement = React.lazy(() => import('./supervisor/FacultyManagement').then(m => ({ default: m.FacultyManagement })));
+const BacklogsManagement = React.lazy(() => import('./supervisor/BacklogsManagement').then(m => ({ default: m.BacklogsManagement })));
 
 type AdminSection = 'uploads' | 'logs' | 'backlogs';
 
-export const AdminLoginPage: React.FC<{ onLogin: (user: any) => void }> = ({ onLogin }) => {
+export const AdminLoginPage: React.FC<{ onLogin: (session: Session) => void }> = ({ onLogin }) => {
   const navigate = useNavigate();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -18,22 +19,25 @@ export const AdminLoginPage: React.FC<{ onLogin: (user: any) => void }> = ({ onL
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (loading) return;
+    if (!username.trim() || !password) {
+      setError('Enter your username and password.');
+      return;
+    }
     setLoading(true);
     setError('');
     try {
-      const response = await API.post('/admin/login', { username, password });
-      sessionStorage.setItem('token', response.data.token);
-      onLogin(response.data.user);
+      onLogin(await signIn({ username: username.trim(), password }));
       navigate('/admin/uploads', { replace: true });
-    } catch (err: any) {
-      setError(err.response?.data?.error || 'Unable to sign in');
+    } catch (err) {
+      setError(apiMessage(err, 'Unable to sign in'));
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="login-shell flex min-h-dvh items-center justify-center px-4 py-8">
+    <div id="content" tabIndex={-1} className="login-shell flex min-h-dvh items-center justify-center px-4 py-8">
       <div className="w-full max-w-md rounded-3xl bg-white p-8 shadow-2xl">
         <div className="mb-6 flex items-center justify-between">
           <div className="flex items-center gap-3">
@@ -55,7 +59,7 @@ export const AdminLoginPage: React.FC<{ onLogin: (user: any) => void }> = ({ onL
           <label className="block text-sm font-medium text-gray-700">
             Username
             <input
-              type="text"
+              id="login-id" autoComplete="username" type="text"
               value={username}
               onChange={e => setUsername(e.target.value)}
               placeholder="e.g. adminHNNCE"
@@ -67,7 +71,7 @@ export const AdminLoginPage: React.FC<{ onLogin: (user: any) => void }> = ({ onL
             Password
             <div className="relative mt-2">
               <input
-                type={showPwd ? 'text' : 'password'}
+                id="login-password" autoComplete="current-password" type={showPwd ? 'text' : 'password'}
                 value={password}
                 onChange={e => setPassword(e.target.value)}
                 placeholder="Enter admin password"
@@ -84,7 +88,7 @@ export const AdminLoginPage: React.FC<{ onLogin: (user: any) => void }> = ({ onL
               </button>
             </div>
           </label>
-          {error && <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>}
+          {error && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>}
           <button disabled={loading} className="h-12 w-full rounded-xl bg-blue-700 font-semibold text-white hover:bg-blue-800 disabled:opacity-60 transition-colors">
             {loading ? 'Signing in...' : 'Sign in to admin portal'}
           </button>
@@ -162,8 +166,9 @@ const AdminLogs: React.FC = () => {
 
 export const AdminPortal: React.FC<{ onLogout: () => void }> = ({ onLogout }) => {
   const navigate = useNavigate();
-  const section: AdminSection = window.location.pathname.includes('/logs') ? 'logs' :
-                               window.location.pathname.includes('/backlogs') ? 'backlogs' : 'uploads';
+  const { pathname } = useLocation();
+  const section: AdminSection = pathname.includes('/logs') ? 'logs' :
+                               pathname.includes('/backlogs') ? 'backlogs' : 'uploads';
   const [uploadType, setUploadType] = useState<'students' | 'faculty'>('students');
 
   const logout = () => {
@@ -187,7 +192,7 @@ export const AdminPortal: React.FC<{ onLogout: () => void }> = ({ onLogout }) =>
           <button onClick={() => navigate('/admin/logs')} className={`flex min-h-11 shrink-0 items-center gap-2 rounded-xl px-3 py-2.5 text-left text-sm font-semibold sm:gap-3 sm:px-4 md:w-full ${section === 'logs' ? 'bg-blue-700 text-white' : 'text-gray-600 hover:bg-white'}`}><FileText size={17} /> Logs</button>
           </nav>
         </aside>
-        <main className="min-w-0 flex-1">
+        <main id="content" tabIndex={-1} className="min-w-0 flex-1">
           {section === 'logs' ? <AdminLogs /> : (
             section === 'backlogs' ? <BacklogsManagement /> : (
               <div className="space-y-5">

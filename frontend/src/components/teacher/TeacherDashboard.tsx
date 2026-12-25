@@ -1,19 +1,18 @@
-import React, { useEffect, useState } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import React from 'react';
 import {
-  LayoutDashboard, CalendarCheck, CalendarRange, BarChart2, Bell, BookOpen, Menu, X, FileText, CheckCircle
+  LayoutDashboard, CalendarCheck, CalendarRange, BarChart2, Bell, BookOpen, FileText, CheckCircle
 } from 'lucide-react';
 import type { User } from '../../types';
-import { Sidebar } from '../Sidebar';
-import { TeacherHome } from './TeacherHome';
-import { TeacherAttendance } from './TeacherAttendance';
-import { TeacherMarks } from './TeacherMarks';
-import { TeacherAnnouncements } from './TeacherAnnouncements';
-import { TeacherNotes } from './TeacherNotes';
-import { TeacherTimetable } from './TeacherTimetable';
-import ReportsDashboard from '../supervisor/ReportsDashboard';
-import { AcademicCalendar } from '../AcademicCalendar';
-import { AttendanceCorrections } from '../AttendanceCorrections';
+import { DashboardLayout } from '../DashboardLayout';
+const TeacherHome = React.lazy(() => import('./TeacherHome').then(m => ({ default: m.TeacherHome })));
+const TeacherAttendance = React.lazy(() => import('./TeacherAttendance').then(m => ({ default: m.TeacherAttendance })));
+const TeacherMarks = React.lazy(() => import('./TeacherMarks').then(m => ({ default: m.TeacherMarks })));
+const TeacherAnnouncements = React.lazy(() => import('./TeacherAnnouncements').then(m => ({ default: m.TeacherAnnouncements })));
+const TeacherNotes = React.lazy(() => import('./TeacherNotes').then(m => ({ default: m.TeacherNotes })));
+const TeacherTimetable = React.lazy(() => import('./TeacherTimetable').then(m => ({ default: m.TeacherTimetable })));
+const ReportsDashboard = React.lazy(() => import('../supervisor/ReportsDashboard'));
+const AcademicCalendar = React.lazy(() => import('../AcademicCalendar').then(m => ({ default: m.AcademicCalendar })));
+const AttendanceCorrections = React.lazy(() => import('../AttendanceCorrections').then(m => ({ default: m.AttendanceCorrections })));
 
 const NAV_ITEMS = [
   { id: 'home', label: 'Overview', icon: <LayoutDashboard size={16} /> },
@@ -33,25 +32,7 @@ interface Props {
 }
 
 export const TeacherDashboard: React.FC<Props> = ({ user, onLogout }) => {
-  const location = useLocation();
-  const navigate = useNavigate();
-  const pathSection = location.pathname.split('/')[2];
-  const active = pathSection === 'dashboard' || !pathSection || !NAV_ITEMS.some((item) => item.id === pathSection)
-    ? 'home'
-    : pathSection;
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const navigateTo = (id: string) => {
-    navigate(`/teacher/${id === 'home' ? 'dashboard' : id}`);
-    setMobileMenuOpen(false);
-  };
-
-  useEffect(() => {
-    const closeOnEscape = (event: KeyboardEvent) => event.key === 'Escape' && setMobileMenuOpen(false);
-    window.addEventListener('keydown', closeOnEscape);
-    return () => window.removeEventListener('keydown', closeOnEscape);
-  }, []);
-
-  const renderContent = () => {
+  const renderContent = (active: string) => {
     switch (active) {
       case 'home': return <TeacherHome user={user} />;
       case 'attendance': return <TeacherAttendance />;
@@ -67,59 +48,8 @@ export const TeacherDashboard: React.FC<Props> = ({ user, onLogout }) => {
   };
 
   return (
-    <div className="flex h-dvh min-h-0 overflow-hidden" style={{ background: '#f0f4f8' }}>
-      <Sidebar
-        user={user}
-        items={NAV_ITEMS}
-        active={active}
-        onNavigate={navigateTo}
-        onLogout={onLogout}
-      />
-
-      {/* Mobile nav */}
-      <div className={`fixed inset-0 z-50 md:hidden flex transition-all duration-300 ${
-        mobileMenuOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
-      }`}>
-        <div className={`w-[min(18rem,85vw)] transform transition-transform duration-300 ease-out ${
-          mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'
-        }`}>
-          <Sidebar
-            user={user}
-            items={NAV_ITEMS}
-            active={active}
-            onNavigate={navigateTo}
-            onLogout={onLogout}
-            className="flex h-dvh max-h-dvh w-full flex-col overflow-y-auto"
-          />
-        </div>
-        <button type="button" aria-label="Close navigation menu" className="flex-1 bg-black/40" onClick={() => setMobileMenuOpen(false)} />
-      </div>
-
-      <main className="flex-1 flex min-h-0 min-w-0 w-full flex-col overflow-hidden">
-        <div className="md:hidden sticky top-0 z-40 flex items-center justify-between border-b border-gray-200 bg-white/95 px-3 pb-2.5 pt-[max(0.625rem,env(safe-area-inset-top))] backdrop-blur">
-          <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-lg bg-blue-700 flex items-center justify-center">
-              <BookOpen size={15} className="text-white" />
-            </div>
-            <div className="min-w-0">
-              <span className="block font-semibold text-gray-900">EduPortal</span>
-              <span className="block text-xs text-gray-500 truncate">{NAV_ITEMS.find((item) => item.id === active)?.label}</span>
-            </div>
-          </div>
-          <button 
-            aria-label="Open navigation menu"
-            aria-expanded={mobileMenuOpen}
-            onClick={() => setMobileMenuOpen(true)} 
-            className="flex min-h-11 min-w-11 items-center justify-center rounded-xl p-2 text-gray-600 transition-transform duration-150 hover:bg-gray-50 active:scale-90 active:bg-gray-100"
-          >
-            {mobileMenuOpen ? <X size={20} /> : <Menu size={20} />}
-          </button>
-        </div>
-
-        <div key={active} className="dashboard-scroll flex-1 min-h-0 px-3 py-3 sm:px-6 sm:py-6 md:px-10 md:pt-8 animate-slide-up">
-          {renderContent()}
-        </div>
-      </main>
-    </div>
+    <DashboardLayout portal="teacher" user={user} items={NAV_ITEMS} onLogout={onLogout}>
+      {renderContent}
+    </DashboardLayout>
   );
 };

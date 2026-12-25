@@ -1,3 +1,5 @@
+import { semesters as loadSemesters, students as loadStudents } from '../../services/resources';
+import { confirmAction } from '../../services/notifications';
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   Search, Edit2, Trash2, CheckCircle2, AlertCircle,
@@ -7,13 +9,7 @@ import API from '../../services/api';
 import { PROGRAM_LABELS, STUDENT_PROGRAMS, type StudentProgram } from '../../constants/program';
 import { DropdownSelect } from '../ui/DropdownSelect';
 
-interface Semester {
-  id: string;
-  name: string;
-  startDate: string;
-  endDate: string;
-  status: string;
-}
+import type { Semester } from '../../services/resources';
 
 interface StudentUser {
   id: string; // Database UUID
@@ -92,11 +88,11 @@ export const StudentManagement: React.FC = () => {
     setLoading(true);
     try {
       const [semRes, studRes] = await Promise.all([
-        API.get('/semesters'),
-        API.get('/auth/users?role=student')
+        loadSemesters(),
+        loadStudents()
       ]);
-      setSemesters(semRes.data);
-      setStudents(studRes.data);
+      setSemesters(semRes);
+      setStudents(studRes);
     } catch (err) {
       console.error('Error fetching student management data:', err);
       showToast('Failed to load semesters or students list.', 'error');
@@ -207,6 +203,7 @@ export const StudentManagement: React.FC = () => {
 
   const handleSaveStudent = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (actionLoading) return;
     setActionLoading(true);
     try {
       if (editingStudent) {
@@ -257,8 +254,8 @@ export const StudentManagement: React.FC = () => {
       setEditBacklogSubjects('');
       
       // Reload table
-      const studRes = await API.get('/auth/users?role=student');
-      setStudents(studRes.data);
+      const studRes = await loadStudents();
+      setStudents(studRes);
     } catch (err: any) {
       console.error('Error saving student:', err);
       const errMsg = err.response?.data?.error || 'Failed to save student record.';
@@ -269,7 +266,7 @@ export const StudentManagement: React.FC = () => {
   };
 
   const handleDeleteStudent = async (studentId: string) => {
-    if (!window.confirm('Are you sure you want to delete this student? All linked records will be permanently removed.')) {
+    if (!await confirmAction('Are you sure you want to delete this student? All linked records will be permanently removed.')) {
       return;
     }
     try {
@@ -560,7 +557,7 @@ export const StudentManagement: React.FC = () => {
         </div>
 
         {/* Desktop directory table */}
-        <div className="hidden md:block overflow-x-auto">
+        <div className="hidden md:block overflow-x-auto" role="region" aria-label="Student directory" tabIndex={0}>
           <table className="w-full text-left border-collapse">
             <thead className="sticky top-0 z-10 shadow-[0_1px_0_0_#e5e7eb]">
               <tr className="bg-gray-55/50 border-b border-gray-100 text-xs font-semibold text-gray-500 uppercase">

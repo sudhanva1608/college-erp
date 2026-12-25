@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Info } from 'lucide-react';
-import API from '../../services/api';
+import { useResource } from '../../hooks/useResource';
+import { attendance } from '../../services/resources';
+import { ErrorState, LoadingState } from '../Feedback';
 
 function classesNeeded(present: number, total: number): string {
   if (total === 0) return 'No sessions recorded yet';
@@ -11,32 +12,12 @@ function classesNeeded(present: number, total: number): string {
 }
 
 export const StudentAttendance: React.FC = () => {
-  const [subjects, setSubjects] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const { data: subjects, loading, error, retry } = useResource(attendance, [], 'Unable to load attendance.');
 
-  useEffect(() => {
-    const fetchAttendance = async () => {
-      try {
-        const res = await API.get('/attendance/student');
-        setSubjects(res.data);
-      } catch (err: any) {
-        console.error(err);
-        setError('Failed to fetch attendance records.');
-      } finally {
-        setLoading(false);
-      }
-    };
-    fetchAttendance();
-  }, []);
 
-  if (loading) {
-    return <div className="p-6 text-center text-gray-500 font-medium">Loading attendance records...</div>;
-  }
-
-  if (error) {
-    return <div className="p-6 text-center text-red-500 font-medium">{error}</div>;
-  }
+  if (loading) return <LoadingState />;
+  if (error) return <ErrorState message={error} retry={retry} />;
+  if (!subjects.length) return <p role="status" className="p-6">No attendance records yet.</p>
 
   const overall = subjects.length > 0
     ? Math.round(subjects.reduce((s, sub) => s + (sub.total > 0 ? (sub.present / sub.total) * 100 : 100), 0) / subjects.length)
@@ -113,7 +94,7 @@ export const StudentAttendance: React.FC = () => {
 
               {/* Mini session dots */}
               <div className="flex flex-wrap gap-1.5">
-                {s.sessions.map((session: any, i: number) => (
+                {s.sessions.map((session, i: number) => (
                   <div
                     key={i}
                     title={`${session.date} — ${session.status}`}

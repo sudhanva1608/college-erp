@@ -1,10 +1,9 @@
+import { exportReport } from '../../utils/reportExport';
+import { semesters as loadSemesters, students as loadStudents } from '../../services/resources';
+import { notify } from '../../services/notifications';
 import React, { useEffect, useRef, useState } from 'react';
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
-import { saveAs } from 'file-saver';
-import * as docx from 'docx';
 import { AlertTriangle, Download, FileText, RefreshCw } from 'lucide-react';
-import API from '../../services/api';
+import API, { apiMessage } from '../../services/api';
 import { PROGRAM_LABELS, SECTION_OPTIONS, STUDENT_PROGRAMS } from '../../constants/program';
 import { filterAtRiskRows, sortReportRows } from '../../utils/reportSorting';
 import { formatCieMarkOutOf50, getCieMarkColorClass } from '../../utils/reportCieMarks';
@@ -35,10 +34,19 @@ interface ReportStudent {
   atRiskSubjects: string[];
   projectedSgpa: string;
   subjects: SubjectMarkDetail[];
+  studentId?: string;
+  studentName?: string;
+  subjectCode?: string;
+  subjectName?: string;
+  present?: number;
+  total?: number;
+  percentage?: number;
+  missingAssignment1?: boolean;
+  missingAssignment2?: boolean;
 }
 
 interface Props {
-  user: any;
+  user: import('../../types').User;
 }
 
 const ReportsDashboard: React.FC<Props> = ({ user }) => {
@@ -68,8 +76,8 @@ const ReportsDashboard: React.FC<Props> = ({ user }) => {
   useEffect(() => {
     const fetchSemesterOptions = async () => {
       try {
-        const semesterResponse = await API.get('/semesters');
-        const semestersData = Array.isArray(semesterResponse.data) ? semesterResponse.data : [];
+        const semesterResponse = await loadSemesters();
+        const semestersData = Array.isArray(semesterResponse) ? semesterResponse : [];
         
         const activeSem = semestersData.find(semester => semester.status === 'ACTIVE');
         setActiveSemester(activeSem || null);
@@ -82,10 +90,10 @@ const ReportsDashboard: React.FC<Props> = ({ user }) => {
 
         const activeSemesterNumbers = new Set<number>();
         try {
-          const studentResponse = await API.get('/auth/users?role=student');
-          const students = Array.isArray(studentResponse.data) ? studentResponse.data : [];
-          students.forEach((student: any) => {
-            const enrollment = student.enrollments?.find((item: any) => item.semesterId === activeSem.id);
+          const studentResponse = await loadStudents();
+          const students = Array.isArray(studentResponse) ? studentResponse : [];
+          students.forEach(student => {
+            const enrollment = student.enrollments?.find(item => item.semesterId === activeSem.id);
             if (enrollment?.semesterNumber) activeSemesterNumbers.add(enrollment.semesterNumber);
           });
         } catch (err) {
@@ -133,8 +141,13 @@ const ReportsDashboard: React.FC<Props> = ({ user }) => {
       setError('Please select a semester before generating the report.');
       return;
     }
+    if (reportDetail === 'low_attendance' && (!attendanceThreshold || Number(attendanceThreshold) < 0 || Number(attendanceThreshold) > 100)) {
+      setError('Enter a percentage between 0 and 100.');
+      return;
+    }
     const requestId = ++reportRequestId.current;
     const requestedCategory = reportCategory;
+    setData([]);
     setHasSearched(true);
     setLoading(true);
     setError(null);
@@ -151,7 +164,7 @@ const ReportsDashboard: React.FC<Props> = ({ user }) => {
       } else if (reportCategory === 'risk') {
         queryParams.append('atRiskOnly', 'true');
       }
-      const response = await API.get(reportCategory === 'attendance'
+      const response = await API.get<ReportStudent[]>(reportCategory === 'attendance'
         ? `/reports/attendance-assignments?${queryParams.toString()}`
         : `/reports/verge-of-backlog?${queryParams.toString()}`);
       if (requestId !== reportRequestId.current) return;
@@ -159,10 +172,10 @@ const ReportsDashboard: React.FC<Props> = ({ user }) => {
       const visibleRows = requestedCategory === 'risk' ? filterAtRiskRows(reportRows) : reportRows;
       setData(sortReportRows(visibleRows));
       setCurrentPage(1);
-    } catch (err: any) {
+    } catch (err) {
       if (requestId !== reportRequestId.current) return;
       console.error('Error fetching report:', err);
-      setError(err.response?.data?.error || 'Failed to load report data');
+      setError(apiMessage(err, 'Failed to load report data'));
     } finally {
       if (requestId === reportRequestId.current) setLoading(false);
     }
@@ -174,30 +187,20 @@ const ReportsDashboard: React.FC<Props> = ({ user }) => {
   const paginatedData = data.slice(pageStart, pageStart + pageSize);
 
   // Export to PDF
-  const exportToPDF = () => {
-    if (data.length === 0) {
-      setError('Generate a report with results before exporting.');
-      return;
-    }
-    const doc = new jsPDF('landscape');
-    doc.setFontSize(16);
-    doc.text(`Student Report (${reportDetail.toUpperCase()})`, 14, 22);
-    doc.setFontSize(10);
-    doc.text(`Generated on: ${new Date().toLocaleDateString()}`, 14, 30);
-
-    let head: any[] = [];
-    let tableData: any[] = [];
+  const download = async (format: 'pdf' | 'docx') => {
+    let head: string[][] = [];
+    let tableData: (string | number | undefined)[][] = [];
 
     if (reportDetail === 'low_attendance') {
       head = [['USN', 'Name', 'Current Semester', 'Section', 'Subject', 'Present', 'Total', 'Attendance %']];
-      tableData = (data as any[]).map((row) => [row.email ? String(row.email).toUpperCase() : row.studentId, row.studentName, row.currentSemester ?? '-', row.classGroup || '-', `${row.subjectCode} — ${row.subjectName}`, row.present, row.total, `${row.percentage}%`]);
+      tableData = data.map((row) => [row.email ? String(row.email).toUpperCase() : row.studentId, row.studentName, row.currentSemester ?? '-', row.classGroup || '-', `${row.subjectCode} — ${row.subjectName}`, row.present, row.total, `${row.percentage}%`]);
     } else if (reportDetail === 'missing_assignments') {
       head = [['USN', 'Name', 'Current Semester', 'Section', 'Subject', 'Missing']];
-      tableData = (data as any[]).map((row) => [row.email ? String(row.email).toUpperCase() : row.studentId, row.studentName, row.currentSemester ?? '-', row.classGroup || '-', `${row.subjectCode} — ${row.subjectName}`, [row.missingAssignment1 && 'Assignment 1', row.missingAssignment2 && 'Assignment 2'].filter(Boolean).join(', ') || 'Assignment']);
+      tableData = data.map((row) => [row.email ? String(row.email).toUpperCase() : row.studentId, row.studentName, row.currentSemester ?? '-', row.classGroup || '-', `${row.subjectCode} — ${row.subjectName}`, [row.missingAssignment1 && 'Assignment 1', row.missingAssignment2 && 'Assignment 2'].filter(Boolean).join(', ') || 'Assignment']);
     } else if (reportDetail === 'verge') {
       head = [['ID', 'Name', 'Current Semester', 'Section', 'At Risk Subjects', 'Status']];
       tableData = data.map(s => [
-        s.email ? s.email.toUpperCase() : s.id, s.name, (s as any).currentSemester ?? '-', s.classGroup || '-',
+        s.email ? s.email.toUpperCase() : s.id, s.name, s.currentSemester ?? '-', s.classGroup || '-',
         s.atRiskSubjects.join(', ') || '-', s.vergeStatus
       ]);
     } else if (reportCategory === 'marks') {
@@ -225,7 +228,7 @@ const ReportsDashboard: React.FC<Props> = ({ user }) => {
     } else if (reportDetail === 'all') {
       head = [['ID', 'Name', 'Current Semester', 'Section', ...subjectCodes.map(c => `${c} (Total)`)]];
       tableData = data.map(s => {
-        const row: any[] = [s.email ? s.email.toUpperCase() : (s.id || (s as any).studentId), s.name || (s as any).studentName, s.currentSemester ?? '-', s.classGroup || '-'];
+        const row: (string | number | undefined)[] = [s.email ? s.email.toUpperCase() : (s.id || s.studentId), s.name || s.studentName, s.currentSemester ?? '-', s.classGroup || '-'];
         subjectCodes.forEach(code => {
           const sub = (s.subjects || []).find(x => x.subjectCode === code);
           row.push(sub?.total ?? '-');
@@ -235,7 +238,7 @@ const ReportsDashboard: React.FC<Props> = ({ user }) => {
     } else if (reportDetail === 'cie_total') {
       head = [['ID', 'Name', 'Current Semester', 'Section', ...subjectCodes.map(c => `${c} (CIE)`)]];
       tableData = data.map(s => {
-        const row: any[] = [s.email ? s.email.toUpperCase() : (s.id || (s as any).studentId), s.name || (s as any).studentName, s.currentSemester ?? '-', s.classGroup || '-'];
+        const row: (string | number | undefined)[] = [s.email ? s.email.toUpperCase() : (s.id || s.studentId), s.name || s.studentName, s.currentSemester ?? '-', s.classGroup || '-'];
         subjectCodes.forEach(code => {
           const sub = (s.subjects || []).find(x => x.subjectCode === code);
           const cieScore = (sub?.cie1 || 0) + (sub?.cie2 || 0) + (sub?.cie3 || 0);
@@ -246,7 +249,7 @@ const ReportsDashboard: React.FC<Props> = ({ user }) => {
     } else if (reportDetail === 'specific_cie') {
       head = [['ID', 'Name', 'Current Semester', 'Section', ...subjectCodes.map(c => `${c} (${selectedCie.toUpperCase()})`)]];
       tableData = data.map(s => {
-        const row: any[] = [s.email ? s.email.toUpperCase() : (s.id || (s as any).studentId), s.name || (s as any).studentName, s.currentSemester ?? '-', s.classGroup || '-'];
+        const row: (string | number | undefined)[] = [s.email ? s.email.toUpperCase() : (s.id || s.studentId), s.name || s.studentName, s.currentSemester ?? '-', s.classGroup || '-'];
         subjectCodes.forEach(code => {
           const sub = (s.subjects || []).find(x => x.subjectCode === code);
           row.push(sub?.[selectedCie] ?? '-');
@@ -255,100 +258,12 @@ const ReportsDashboard: React.FC<Props> = ({ user }) => {
       });
     }
 
-    autoTable(doc, {
-      startY: 40,
-      head,
-      body: tableData,
-      theme: 'grid',
-      headStyles: { fillColor: [255, 255, 255], textColor: [0, 0, 0], fontStyle: 'bold', lineColor: [0, 0, 0], lineWidth: 0.1 },
-      bodyStyles: { textColor: [0, 0, 0], fillColor: [255, 255, 255] },
-      styles: { lineColor: [0, 0, 0], lineWidth: 0.1 }
-    });
-
-    doc.save(`report-${reportDetail}.pdf`);
-  };
-
-  const exportToWord = async () => {
-    // Basic word export just containing table data as strings for now
-    if (data.length === 0) {
-      setError('Generate a report with results before exporting.');
-      return;
-    }
-    
-    const createCell = (text: any) => new docx.TableCell({ children: [new docx.Paragraph({ text: String(text ?? '-') })] });
-
-    const tableRows = data.map((student: any) => {
-      let cells = [
-        createCell(student.email ? String(student.email).toUpperCase() : (student.id || (student as any).studentId)),
-        createCell(student.name || (student as any).studentName),
-        createCell(student.currentSemester ?? '-'),
-        createCell(student.classGroup || '-')
-      ];
-
-      if (reportDetail === 'low_attendance') {
-        cells.push(createCell(`${student.subjectCode} — ${student.subjectName}`));
-        cells.push(createCell(student.present));
-        cells.push(createCell(student.total));
-        cells.push(createCell(`${student.percentage}%`));
-      } else if (reportDetail === 'missing_assignments') {
-        cells.push(createCell(`${student.subjectCode} — ${student.subjectName}`));
-        cells.push(createCell([student.missingAssignment1 && 'Assignment 1', student.missingAssignment2 && 'Assignment 2'].filter(Boolean).join(', ') || 'Assignment'));
-      } else if (reportDetail === 'verge') {
-        cells.push(createCell(student.atRiskSubjects.join(', ') || '-'));
-        cells.push(createCell(student.vergeStatus));
-      } else if (reportCategory === 'marks') {
-        subjectCodes.forEach((code) => {
-          const subject = (student.subjects || []).find((item: SubjectMarkDetail) => item.subjectCode === code);
-          const score = formatCieMarkOutOf50(
-            subject?.[selectedCie],
-            subject?.[`${selectedCie}MaxScore` as 'cie1MaxScore' | 'cie2MaxScore'],
-          );
-          cells.push(createCell(score === '-' ? score : `${score} / 50`));
-        });
-      } else if (reportDetail === 'all') {
-        subjectCodes.forEach(code => {
-          const sub = (student.subjects || []).find((x: any) => x.subjectCode === code);
-          cells.push(createCell(sub?.total ?? '-'));
-        });
-      } else if (reportDetail === 'cie_total') {
-        subjectCodes.forEach(code => {
-          const sub = (student.subjects || []).find((x: any) => x.subjectCode === code);
-          const cieScore = sub ? (sub.cie1 || 0) + (sub.cie2 || 0) + (sub.cie3 || 0) : '-';
-          cells.push(createCell(cieScore));
-        });
-      } else if (reportDetail === 'specific_cie') {
-        subjectCodes.forEach(code => {
-          const sub = (student.subjects || []).find((x: any) => x.subjectCode === code);
-          cells.push(createCell(sub?.[selectedCie] ?? '-'));
-        });
-      }
-
-      return new docx.TableRow({ children: cells });
-    });
-    if (reportCategory === 'marks') {
-      tableRows.unshift(new docx.TableRow({
-        children: [
-          'USN',
-          'Name',
-          'Current Semester',
-          'Section',
-          ...subjectCodes.map((code) => `${code} (${selectedCie.toUpperCase()} / 50)`),
-        ].map(createCell),
-      }));
-    }
-
-    const doc = new docx.Document({
-      sections: [{
-        properties: {},
-        children: [
-          new docx.Paragraph({ text: `Student Report (${reportDetail})`, heading: docx.HeadingLevel.HEADING_1 }),
-          new docx.Table({ rows: tableRows })
-        ]
-      }]
-    });
-
-    const blob = await docx.Packer.toBlob(doc);
-    saveAs(blob, `report-${reportDetail}.docx`);
+    await exportReport({
+      title: `Student Report (${reportDetail.toUpperCase()})`,
+      filename: `report-${reportDetail}${reportCategory === "marks" ? `-${selectedCie}` : ""}`,
+      headers: head[0],
+      rows: tableData,
+    }, format);
   };
 
   const updateAudienceFilter = (filter: 'program' | 'classGroup', value: string) => {
@@ -404,6 +319,7 @@ const ReportsDashboard: React.FC<Props> = ({ user }) => {
             <div>
               <label className="block text-xs font-semibold text-blue-600 uppercase tracking-wide mb-2">1. Report Category</label>
               <DropdownSelect
+                ariaLabel="Report category"
                 value={reportCategory}
                 onChange={(e: React.ChangeEvent<HTMLSelectElement>) => {
                   const val = e.target.value as 'risk' | 'marks' | 'attendance' | '';
@@ -429,7 +345,14 @@ const ReportsDashboard: React.FC<Props> = ({ user }) => {
               <div>
                 <label className="block text-xs font-semibold text-blue-600 uppercase tracking-wide mb-2">Attendance below</label>
                 <div className="flex items-center gap-2">
-                  <input type="number" min="0" max="100" value={attendanceThreshold} onChange={(e) => setAttendanceThreshold(e.target.value)} className="h-11 w-full rounded-xl border border-blue-200 bg-white px-4 text-sm focus:outline-none focus:border-blue-500" />
+                  <input type="number" min="0" max="100" value={attendanceThreshold} aria-label="Attendance below (%)" onChange={(e) => {
+                    reportRequestId.current++;
+                    setAttendanceThreshold(e.target.value);
+                    setData([]);
+                    setLoading(false);
+                    setHasSearched(false);
+                    setError(null);
+                  }} className="h-11 w-full rounded-xl border border-blue-200 bg-white px-4 text-sm focus:outline-none focus:border-blue-500" />
                   <span className="text-sm text-gray-500">%</span>
                 </div>
               </div>
@@ -525,10 +448,10 @@ const ReportsDashboard: React.FC<Props> = ({ user }) => {
                 <RefreshCw size={16} className={loading ? 'animate-spin' : ''} /> 
                 {loading ? 'Loading...' : 'Generate Report'}
               </button>
-              <button onClick={exportToPDF} disabled={data.length === 0} title={data.length === 0 ? 'Generate a report first' : 'Export the current filtered report'} className="glossy-action inline-flex h-11 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-blue-300 bg-blue-100 px-4 py-2.5 text-sm font-semibold text-blue-800 shadow-sm hover:bg-blue-200 transition-colors disabled:cursor-not-allowed disabled:opacity-50">
+              <button onClick={() => download('pdf').catch(() => notify('Unable to export this report.', 'error'))} disabled={data.length === 0} title={data.length === 0 ? 'Generate a report first' : 'Export the current filtered report'} className="glossy-action inline-flex h-11 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-blue-300 bg-blue-100 px-4 py-2.5 text-sm font-semibold text-blue-800 shadow-sm hover:bg-blue-200 transition-colors disabled:cursor-not-allowed disabled:opacity-50">
                 <Download size={16} /> PDF
               </button>
-              <button onClick={exportToWord} disabled={data.length === 0} title={data.length === 0 ? 'Generate a report first' : 'Export the current filtered report'} className="glossy-action inline-flex h-11 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-green-300 bg-green-100 px-4 py-2.5 text-sm font-semibold text-green-800 shadow-sm hover:bg-green-200 transition-colors disabled:cursor-not-allowed disabled:opacity-50">
+              <button onClick={() => download('docx').catch(() => notify('Unable to export this report.', 'error'))} disabled={data.length === 0} title={data.length === 0 ? 'Generate a report first' : 'Export the current filtered report'} className="glossy-action inline-flex h-11 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-green-300 bg-green-100 px-4 py-2.5 text-sm font-semibold text-green-800 shadow-sm hover:bg-green-200 transition-colors disabled:cursor-not-allowed disabled:opacity-50">
                 <FileText size={16} /> Word
               </button>
             </div>
@@ -536,15 +459,16 @@ const ReportsDashboard: React.FC<Props> = ({ user }) => {
         </div>
 
         {error && (
-          <div className="flex items-start gap-3 rounded-xl border border-red-100 bg-red-50 px-4 py-3 text-sm text-red-700">
+          <div role="alert" className="flex items-start gap-3 rounded-xl border border-red-100 bg-red-50 px-4 py-3 text-sm text-red-700">
             <AlertTriangle size={17} className="mt-0.5 flex-shrink-0" />
             {error}
+            {hasSearched && <button onClick={fetchReport} className="underline">Retry</button>}
           </div>
         )}
 
         <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
           {loading ? (
-            <div className="text-center py-12">
+            <div role="status" className="text-center py-12">
               <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-500 mx-auto mb-4"></div>
               <p className="text-gray-500 text-sm">Loading report data...</p>
             </div>
@@ -567,8 +491,9 @@ const ReportsDashboard: React.FC<Props> = ({ user }) => {
               </p>
             </div>
           ) : (
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Report results">
             <table className="w-full text-left border-collapse min-w-max">
+              <caption className="p-2 text-left" aria-live="polite">{data.length} {data.length === 1 ? "result" : "results"}</caption>
               <thead>
                 <tr className="bg-gray-50/80 border-b border-gray-100">
                   <th className="px-6 py-4 text-xs font-semibold text-gray-500 uppercase tracking-wider">USN</th>
@@ -628,23 +553,23 @@ const ReportsDashboard: React.FC<Props> = ({ user }) => {
               <tbody className="divide-y divide-gray-50 bg-white">
                 {paginatedData.map((student) => (
                   <tr key={student.id} className="hover:bg-gray-50/50 transition-colors">
-                    <td className="px-6 py-4 text-sm font-medium text-gray-900">{student.email ? student.email.toUpperCase() : (student.id || (student as any).studentId)}</td>
-                    <td className="px-6 py-4 text-sm text-gray-700 whitespace-nowrap">{student.name || (student as any).studentName}</td>
+                    <td className="px-6 py-4 text-sm font-medium text-gray-900">{student.email ? student.email.toUpperCase() : (student.id || student.studentId)}</td>
+                    <td className="px-6 py-4 text-sm text-gray-700 whitespace-nowrap">{student.name || student.studentName}</td>
                     <td className="px-6 py-4 text-sm text-gray-700">{student.currentSemester ?? '-'}</td>
                     <td className="px-6 py-4 text-sm text-gray-700">{student.classGroup || '-'}</td>
                     
                     {reportDetail === 'low_attendance' && (
                       <>
-                        <td className="px-6 py-4 text-sm text-gray-700">{(student as any).subjectCode} — {(student as any).subjectName}</td>
-                        <td className="px-6 py-4 text-sm text-gray-700">{(student as any).present}</td>
-                        <td className="px-6 py-4 text-sm text-gray-700">{(student as any).total}</td>
-                        <td className="px-6 py-4 text-sm font-semibold text-red-700">{(student as any).percentage}%</td>
+                        <td className="px-6 py-4 text-sm text-gray-700">{student.subjectCode} — {student.subjectName}</td>
+                        <td className="px-6 py-4 text-sm text-gray-700">{student.present}</td>
+                        <td className="px-6 py-4 text-sm text-gray-700">{student.total}</td>
+                        <td className="px-6 py-4 text-sm font-semibold text-red-700">{student.percentage}%</td>
                       </>
                     )}
                     {reportDetail === 'missing_assignments' && (
                       <>
-                        <td className="px-6 py-4 text-sm text-gray-700">{(student as any).subjectCode} — {(student as any).subjectName}</td>
-                        <td className="px-6 py-4 text-sm font-semibold text-amber-700">{[(student as any).missingAssignment1 && 'Assignment 1', (student as any).missingAssignment2 && 'Assignment 2'].filter(Boolean).join(', ') || 'Assignment'}</td>
+                        <td className="px-6 py-4 text-sm text-gray-700">{student.subjectCode} — {student.subjectName}</td>
+                        <td className="px-6 py-4 text-sm font-semibold text-amber-700">{[student.missingAssignment1 && 'Assignment 1', student.missingAssignment2 && 'Assignment 2'].filter(Boolean).join(', ') || 'Assignment'}</td>
                       </>
                     )}
                     {reportDetail === 'verge' && (
@@ -674,18 +599,18 @@ const ReportsDashboard: React.FC<Props> = ({ user }) => {
                     })}
 
                     {reportCategory !== 'marks' && reportDetail === 'all' && subjectCodes.map(code => {
-                      const sub = student.subjects.find((x: any) => x.subjectCode === code);
+                      const sub = student.subjects.find(x => x.subjectCode === code);
                       return <td key={code} className="px-6 py-4 text-sm text-gray-700">{sub?.total ?? '-'}</td>;
                     })}
 
                     {reportCategory !== 'marks' && reportDetail === 'cie_total' && subjectCodes.map(code => {
-                      const sub = student.subjects.find((x: any) => x.subjectCode === code);
+                      const sub = student.subjects.find(x => x.subjectCode === code);
                       const cieScore = sub ? (sub.cie1 || 0) + (sub.cie2 || 0) + (sub.cie3 || 0) : '-';
                       return <td key={code} className="px-6 py-4 text-sm text-gray-700">{cieScore}</td>;
                     })}
 
                     {reportCategory !== 'marks' && reportDetail === 'specific_cie' && subjectCodes.map(code => {
-                      const sub = student.subjects.find((x: any) => x.subjectCode === code);
+                      const sub = student.subjects.find(x => x.subjectCode === code);
                       return <td key={code} className="px-6 py-4 text-sm text-gray-700">{sub?.[selectedCie] ?? '-'}</td>;
                     })}
                   </tr>

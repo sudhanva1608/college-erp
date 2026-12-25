@@ -1,3 +1,6 @@
+import { ErrorState } from '../Feedback';
+import { teachingSubjects, type TeachingSubject } from '../../services/resources';
+import { notify } from '../../services/notifications';
 import { useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, Clock3, Plus, Save, X, XCircle } from 'lucide-react';
 import API from '../../services/api';
@@ -6,11 +9,6 @@ import { DropdownSelect } from '../ui/DropdownSelect';
 type AttendanceStatus = 'present' | 'absent';
 type AttendanceMap = Record<string, AttendanceStatus>;
 
-interface SubjectItem {
-  code: string;
-  name: string;
-  classGroup: string;
-}
 
 interface TeacherClass {
   id: string;
@@ -33,7 +31,7 @@ interface StudentItem {
 const emptyClassForm = { subjectCode: '', startTime: '', endTime: '', room: '' };
 
 export const TeacherAttendance: React.FC = () => {
-  const [subjects, setSubjects] = useState<SubjectItem[]>([]);
+  const [subjects, setSubjects] = useState<TeachingSubject[]>([]);
   const [classes, setClasses] = useState<TeacherClass[]>([]);
   const [selectedClassId, setSelectedClassId] = useState('');
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
@@ -44,6 +42,8 @@ export const TeacherAttendance: React.FC = () => {
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [attempt, setAttempt] = useState(0);
   const [loadingRoster, setLoadingRoster] = useState(false);
 
   const selectedClass = useMemo(
@@ -52,33 +52,38 @@ export const TeacherAttendance: React.FC = () => {
   );
 
   useEffect(() => {
-    API.get('/timetable/teacher-subjects')
+    teachingSubjects()
       .then((res) => {
-        setSubjects(res.data);
-        setClassForm((current) => ({ ...current, subjectCode: res.data[0]?.code || '' }));
+        setSubjects(res);
+        setClassForm((current) => ({ ...current, subjectCode: res[0]?.code || '' }));
       })
-      .catch((err) => console.error('Error fetching teacher subjects:', err))
+      .catch(() => setError('Unable to load assigned subjects.'))
       .finally(() => setLoading(false));
-  }, []);
+  }, [attempt]);
 
   useEffect(() => {
+    const controller = new AbortController();
+    setClasses([]);
+    setSelectedClassId('');
     const fetchClasses = async () => {
       setLoadingRoster(true);
       try {
-        const res = await API.get(`/attendance/teacher-classes?date=${date}`);
+        const res = await API.get<TeacherClass[]>(`/attendance/teacher-classes?date=${date}`, { signal: controller.signal });
+        if (controller.signal.aborted) return;
         setClasses(res.data);
         setSelectedClassId((current) => res.data.some((item: TeacherClass) => item.id === current)
           ? current
           : res.data[0]?.id || '');
         setSaved(false);
       } catch (err) {
-        console.error('Error fetching timetable classes:', err);
+        if (!controller.signal.aborted) setError('Unable to load attendance data.');
       } finally {
-        setLoadingRoster(false);
+        if (!controller.signal.aborted) setLoadingRoster(false);
       }
     };
     fetchClasses();
-  }, [date]);
+    return () => controller.abort();
+  }, [date, attempt]);
 
   useEffect(() => {
     if (!selectedClass) {
@@ -86,6 +91,9 @@ export const TeacherAttendance: React.FC = () => {
       setAttendance({});
       return;
     }
+    const controller = new AbortController();
+    setStudents([]);
+    setAttendance({});
     const fetchRoster = async () => {
       setLoadingRoster(true);
       try {
@@ -95,24 +103,26 @@ export const TeacherAttendance: React.FC = () => {
           endTime: selectedClass.endTime,
           classGroup: selectedClass.classGroup,
         });
-        const res = await API.get(`/attendance/teacher/${selectedClass.subjectCode}?${query}`);
+        const res = await API.get<{ students: StudentItem[] }>(`/attendance/teacher/${selectedClass.subjectCode}?${query}`, { signal: controller.signal });
+        if (controller.signal.aborted) return;
         setStudents(res.data.students);
         setAttendance(Object.fromEntries(res.data.students.map((student: StudentItem) => [student.roll, student.status])));
         setSaved(false);
       } catch (err) {
-        console.error('Error fetching attendance roster:', err);
+        if (!controller.signal.aborted) setError('Unable to load attendance data.');
       } finally {
-        setLoadingRoster(false);
+        if (!controller.signal.aborted) setLoadingRoster(false);
       }
     };
     fetchRoster();
-  }, [date, selectedClass]);
+    return () => controller.abort();
+  }, [date, selectedClass, attempt]);
 
   const addClass = () => {
     const subject = subjects.find((item) => item.code === classForm.subjectCode);
     if (!subject || !classForm.startTime || !classForm.endTime) return;
     if (classForm.startTime >= classForm.endTime) {
-      alert('Class end time must be after the start time.');
+      notify('Class end time must be after the start time.', 'warning');
       return;
     }
     const manualClass: TeacherClass = {
@@ -142,7 +152,7 @@ export const TeacherAttendance: React.FC = () => {
   };
 
   const handleSave = async () => {
-    if (!selectedClass) return;
+    if (!selectedClass || saving || loadingRoster || !students.length) return;
     setSaving(true);
     try {
       await API.post('/attendance/teacher', {
@@ -160,12 +170,16 @@ export const TeacherAttendance: React.FC = () => {
         : item));
     } catch (err) {
       console.error('Error saving attendance:', err);
-      alert('Failed to save attendance.');
+      notify('Failed to save attendance.', 'error');
     } finally {
       setSaving(false);
     }
   };
 
+  if (error) return <ErrorState message={error} retry={() => {
+    setError('');
+    setAttempt(n => n + 1);
+  }} />;
   if (loading) return <div className="p-6 text-center text-gray-500 font-medium">Loading attendance...</div>;
 
   const presentCount = Object.values(attendance).filter((value) => value === 'present').length;
@@ -183,7 +197,7 @@ export const TeacherAttendance: React.FC = () => {
           <div>
             <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">Date</label>
             <input
-              type="date"
+              type="date" aria-label="Attendance date"
               value={date}
               onChange={(event) => setDate(event.target.value)}
               className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-sm text-gray-900 bg-gray-50 focus:outline-none focus:border-blue-500"
@@ -233,7 +247,7 @@ export const TeacherAttendance: React.FC = () => {
               {classes.map((item) => (
                 <button
                   type="button"
-                  key={item.id}
+                  key={item.id} aria-current={selectedClassId === item.id ? "true" : undefined}
                   onClick={() => { setSelectedClassId(item.id); setSaved(false); }}
                   className={`text-left px-3 py-2 rounded-xl border text-sm ${selectedClassId === item.id ? 'border-blue-500 bg-blue-50 text-blue-800' : 'border-gray-200 bg-white text-gray-700 hover:border-blue-200'}`}
                 >
@@ -270,7 +284,14 @@ export const TeacherAttendance: React.FC = () => {
                 {students.map((student, index) => {
                   const isPresent = attendance[student.roll] === 'present';
                   return (
-                    <div key={student.roll} className={`flex items-center gap-3 sm:gap-4 px-4 sm:px-6 py-4 hover:bg-gray-50 cursor-pointer ${isPresent ? '' : 'bg-red-50/40'}`} onClick={() => toggle(student.roll)}>
+                    <div key={student.roll} role="button" tabIndex={0} aria-pressed={isPresent}
+                      onKeyDown={event => {
+                        if (event.key === 'Enter' || event.key === ' ') {
+                          event.preventDefault();
+                          toggle(student.roll);
+                        }
+                      }}
+                      className={`flex items-center gap-3 sm:gap-4 px-4 sm:px-6 py-4 hover:bg-gray-50 cursor-pointer ${isPresent ? '' : 'bg-red-50/40'}`} onClick={() => toggle(student.roll)}>
                       <span className="text-xs text-gray-400 w-5 font-mono">{String(index + 1).padStart(2, '0')}</span>
                       <div className={`w-9 h-9 rounded-full flex items-center justify-center text-xs font-bold ${isPresent ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>{student.name.split(' ').map((name) => name[0]).join('')}</div>
                       <div className="flex-1 min-w-0"><div className="text-sm font-semibold text-gray-900">{student.name}</div><div className="text-xs text-gray-400 font-mono">{student.roll}</div></div>
@@ -284,7 +305,7 @@ export const TeacherAttendance: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-3">
-            <button onClick={handleSave} disabled={saving || saved || students.length === 0} className={`flex items-center justify-center gap-2 px-6 py-3 rounded-2xl border font-semibold text-sm transition-colors ${saved ? 'border-emerald-200 bg-emerald-100 text-emerald-800' : 'border-blue-200 bg-blue-100 text-blue-800 hover:bg-blue-200 disabled:opacity-60'}`}>
+            <button onClick={handleSave} disabled={loadingRoster || saving || saved || students.length === 0} className={`flex items-center justify-center gap-2 px-6 py-3 rounded-2xl border font-semibold text-sm transition-colors ${saved ? 'border-emerald-200 bg-emerald-100 text-emerald-800' : 'border-blue-200 bg-blue-100 text-blue-800 hover:bg-blue-200 disabled:opacity-60'}`}>
               <Save size={16} /> {saving ? 'Saving...' : saved ? 'Saved!' : 'Save Attendance'}
             </button>
             {saved && <span className="text-sm text-green-700 font-medium"><CheckCircle2 size={14} className="inline mr-1" />Attendance saved for this class</span>}

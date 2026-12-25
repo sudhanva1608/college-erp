@@ -1,8 +1,11 @@
+import { faculty as loadFaculty, subjects as loadSubjects, semesters as loadSemesters } from '../../services/resources';
+import { confirmAction } from '../../services/notifications';
 import React, { useState, useEffect, useMemo } from 'react';
-import { createPortal } from 'react-dom';
+import { ModalDialog, ErrorState } from '../Feedback';
+import type { Subject } from '../../services/resources';
 import { UserPlus, Upload, BookOpen, Plus, Search, Building, Briefcase, GraduationCap, Shield, Edit2, Trash2, ShieldAlert, Radio, Loader2 } from 'lucide-react';
-import API from '../../services/api';
-import { parseExcelFile } from '../../utils/excelParser';
+import API, { apiMessage } from '../../services/api';
+const parseExcelFile = (file: File) => import('../../utils/excelParser').then(m => m.parseExcelFile(file));
 import { DropdownSelect } from '../ui/DropdownSelect';
 import type { User } from '../../types';
 
@@ -11,28 +14,17 @@ interface FacultyManagementProps {
   onCurrentUserUpdated?: (updates: Partial<User>) => void;
 }
 
-interface ModalLayerProps {
-  open: boolean;
-  children: React.ReactNode;
+import type { Faculty } from '../../services/resources';
+
+interface Assignment {
+  id: string;
+  subject?: Subject;
+  classGroup: string;
+  theoryFacultyId?: string;
 }
 
-const ModalLayer: React.FC<ModalLayerProps> = ({ open, children }) => {
-  if (typeof document === 'undefined') return null;
-
-  return createPortal(
-    <div
-      className={`fixed inset-0 bg-black/40 backdrop-blur-sm flex items-center justify-center p-4 z-[100] transition-opacity ${
-        open ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
-      }`}
-    >
-      {children}
-    </div>,
-    document.body
-  );
-};
-
 export const FacultyManagement: React.FC<FacultyManagementProps> = ({ currentUser, onCurrentUserUpdated }) => {
-  const [faculty, setFaculty] = useState<any[]>([]);
+  const [faculty, setFaculty] = useState<Faculty[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -64,11 +56,11 @@ export const FacultyManagement: React.FC<FacultyManagementProps> = ({ currentUse
     department: ''
   });
 
-  const [deletingFaculty, setDeletingFaculty] = useState<any>(null);
+  const [deletingFaculty, setDeletingFaculty] = useState<Faculty | null>(null);
 
   // Assignment modal state
-  const [selectedFacultyForAssignments, setSelectedFacultyForAssignments] = useState<any>(null);
-  const [allSubjects, setAllSubjects] = useState<any[]>([]);
+  const [selectedFacultyForAssignments, setSelectedFacultyForAssignments] = useState<Faculty | null>(null);
+  const [allSubjects, setAllSubjects] = useState<Subject[]>([]);
   const [allSections, setAllSections] = useState<string[]>([]);
   const [newAssignment, setNewAssignment] = useState({
     subjectId: '',
@@ -76,7 +68,7 @@ export const FacultyManagement: React.FC<FacultyManagementProps> = ({ currentUse
     assignmentType: 'THEORY' as 'THEORY' | 'LAB'
   });
   const [assignmentsLoading, setAssignmentsLoading] = useState(false);
-  const [assignments, setAssignments] = useState<any[]>([]);
+  const [assignments, setAssignments] = useState<Assignment[]>([]);
 
   useEffect(() => {
     fetchFaculty();
@@ -85,10 +77,10 @@ export const FacultyManagement: React.FC<FacultyManagementProps> = ({ currentUse
   const fetchFaculty = async () => {
     try {
       setLoading(true);
-      const response = await API.get(`/auth/users?role=teacher,dean,principal,hod`);
-      setFaculty(response.data || []);
+      const response = await loadFaculty();
+      setFaculty(response || []);
     } catch (err) {
-      console.error('Failed to fetch faculty:', err);
+      setError(apiMessage(err, 'Unable to load the faculty directory.'));
       setFaculty([]);
     } finally {
       setLoading(false);
@@ -96,6 +88,11 @@ export const FacultyManagement: React.FC<FacultyManagementProps> = ({ currentUse
   };
 
   const handleAddFaculty = async () => {
+    if (loading) return;
+    if (!newFaculty.name.trim() || !newFaculty.id.trim() || !newFaculty.password) {
+      setError('Enter the faculty ID, name and password.');
+      return;
+    }
     try {
       setLoading(true);
       await API.post('/auth/register', newFaculty);
@@ -106,9 +103,9 @@ export const FacultyManagement: React.FC<FacultyManagementProps> = ({ currentUse
         id: '', name: '', password: '', role: 'teacher', department: ''
       });
       setTimeout(() => setSuccess(null), 3000);
-    } catch (err: any) {
+    } catch (err) {
       console.error('Failed to add faculty:', err);
-      setError(err.response?.data?.error || 'Failed to add faculty');
+      setError(apiMessage(err, 'Failed to add faculty'));
       setTimeout(() => setError(null), 3000);
     } finally {
       setLoading(false);
@@ -141,8 +138,8 @@ export const FacultyManagement: React.FC<FacultyManagementProps> = ({ currentUse
       setSuccess(`${imported} faculty records imported successfully.`);
       setFacultyFile(null);
       await fetchFaculty();
-    } catch (err: any) {
-      setError(err.response?.data?.error || 'Failed to import faculty spreadsheet.');
+    } catch (err) {
+      setError(apiMessage(err, 'Failed to import faculty spreadsheet.'));
     } finally {
       setLoading(false);
     }
@@ -151,14 +148,12 @@ export const FacultyManagement: React.FC<FacultyManagementProps> = ({ currentUse
   const handleEditFaculty = async () => {
     try {
       setLoading(true);
-      const payload: any = {
+      const payload = {
         name: editingFaculty.name,
         role: editingFaculty.role,
-        department: editingFaculty.department
+        department: editingFaculty.department,
+        ...(editingFaculty.password && { password: editingFaculty.password }),
       };
-      if (editingFaculty.password) {
-        payload.password = editingFaculty.password;
-      }
       const response = await API.patch(`/auth/users/${editingFaculty.id}`, payload);
       if (currentUser?.id === editingFaculty.id) {
         onCurrentUserUpdated?.({
@@ -171,9 +166,9 @@ export const FacultyManagement: React.FC<FacultyManagementProps> = ({ currentUse
       setShowEditModal(false);
       await fetchFaculty();
       setTimeout(() => setSuccess(null), 3000);
-    } catch (err: any) {
+    } catch (err) {
       console.error('Failed to update faculty:', err);
-      setError(err.response?.data?.error || 'Failed to update faculty');
+      setError(apiMessage(err, 'Failed to update faculty'));
       setTimeout(() => setError(null), 3000);
     } finally {
       setLoading(false);
@@ -189,43 +184,43 @@ export const FacultyManagement: React.FC<FacultyManagementProps> = ({ currentUse
       setShowDeleteModal(false);
       await fetchFaculty();
       setTimeout(() => setSuccess(null), 3000);
-    } catch (err: any) {
+    } catch (err) {
       console.error('Failed to delete faculty:', err);
-      setError(err.response?.data?.error || 'Failed to delete faculty');
+      setError(apiMessage(err, 'Failed to delete faculty'));
       setTimeout(() => setError(null), 3000);
     } finally {
       setLoading(false);
     }
   };
 
-  const openEditModal = (fac: any) => {
+  const openEditModal = (fac: Faculty) => {
     setEditingFaculty({
       id: fac.id,
       name: fac.name,
       password: '',
       role: fac.role,
-      department: fac.department
+      department: fac.department ?? ''
     });
     setShowEditModal(true);
   };
 
-  const openDeleteModal = (fac: any) => {
+  const openDeleteModal = (fac: Faculty) => {
     setDeletingFaculty(fac);
     setShowDeleteModal(true);
   };
 
-  const handleOpenAssignmentModal = async (faculty: any) => {
+  const handleOpenAssignmentModal = async (faculty: Faculty) => {
     setSelectedFacultyForAssignments(faculty);
     setNewAssignment({ subjectId: '', section: '', assignmentType: 'THEORY' });
     setAssignments([]);
     try {
       // Fetch all subjects
-      const subjectsRes = await API.get('/subjects');
-      setAllSubjects(subjectsRes.data || []);
+      const subjectsRes = await loadSubjects();
+      setAllSubjects(subjectsRes || []);
 
       // Fetch active semester and then sections
-      const semestersRes = await API.get('/semesters');
-      const activeSemester = semestersRes.data?.find((s: any) => s.status === 'ACTIVE');
+      const semestersRes = await loadSemesters();
+      const activeSemester = semestersRes?.find(s => s.status === 'ACTIVE');
       if (activeSemester) {
         const sectionsRes = await API.get(`/timetable/semester/${activeSemester.id}/classes`);
         setAllSections(sectionsRes.data || []);
@@ -245,7 +240,7 @@ export const FacultyManagement: React.FC<FacultyManagementProps> = ({ currentUse
 
   const handleAssignmentFormChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
     const { name, value, type } = e.target;
-    let newValue: any = value;
+    let newValue: string | boolean = value;
     if (type === 'checkbox') {
       const input = e.target as HTMLInputElement;
       newValue = input.checked;
@@ -278,15 +273,16 @@ export const FacultyManagement: React.FC<FacultyManagementProps> = ({ currentUse
       const assignmentsRes = await API.get(`/subject-section-assignments/faculty/${selectedFacultyForAssignments.id}`);
       setAssignments(assignmentsRes.data || []);
       setTimeout(() => setSuccess(null), 3000);
-    } catch (err: any) {
-      setError(err.response?.data?.error || 'Failed to create assignment');
+    } catch (err) {
+      setError(apiMessage(err, 'Failed to create assignment'));
     } finally {
       setAssignmentsLoading(false);
     }
   };
 
   const handleRemoveAssignment = async (assignmentId: string) => {
-    if (!window.confirm('Are you sure you want to remove this assignment?')) return;
+    if (!selectedFacultyForAssignments) return;
+    if (!await confirmAction('Are you sure you want to remove this assignment?')) return;
     try {
       await API.delete(`/subject-section-assignments/${assignmentId}`);
       setSuccess('Assignment removed successfully!');
@@ -294,8 +290,8 @@ export const FacultyManagement: React.FC<FacultyManagementProps> = ({ currentUse
       const assignmentsRes = await API.get(`/subject-section-assignments/faculty/${selectedFacultyForAssignments.id}`);
       setAssignments(assignmentsRes.data || []);
       setTimeout(() => setSuccess(null), 3000);
-    } catch (err: any) {
-      setError(err.response?.data?.error || 'Failed to remove assignment');
+    } catch (err) {
+      setError(apiMessage(err, 'Failed to remove assignment'));
     }
   };
 
@@ -303,11 +299,12 @@ export const FacultyManagement: React.FC<FacultyManagementProps> = ({ currentUse
     return faculty.filter(f => {
       const query = searchQuery.toLowerCase();
       const matchesSearch = f.name.toLowerCase().includes(query) ||
-        f.id.toLowerCase().includes(query) || f.department.toLowerCase().includes(query);
+        f.id.toLowerCase().includes(query) || (f.department ?? "").toLowerCase().includes(query);
       return matchesSearch && (roleFilter === 'all' || f.role === roleFilter);
     });
   }, [faculty, searchQuery, roleFilter]);
 
+  if (error && !faculty.length && !loading && !showAddModal) return <ErrorState message={error} retry={() => { setError(null); fetchFaculty(); }} />;
   if (loading && faculty.length === 0) {
     return <div className="text-center py-12 text-gray-500 font-medium animate-pulse">Loading faculty directory...</div>;
   }
@@ -364,12 +361,13 @@ export const FacultyManagement: React.FC<FacultyManagementProps> = ({ currentUse
       )}
 
       {/* Add Faculty Modal */}
-      <ModalLayer open={showAddModal}>
+      {showAddModal && <ModalDialog title="Add faculty" close={() => setShowAddModal(false)}>
         <div className={`bg-white rounded-2xl w-full max-w-md max-h-[90vh] overflow-y-auto p-5 sm:p-6 shadow-xl transition-transform ${showAddModal ? 'scale-100' : 'scale-95'}`}>
           <h2 className="text-lg sm:text-xl font-bold text-gray-900 mb-1">Add New Faculty</h2>
           <p className="text-xs sm:text-sm text-gray-500 mb-5">Create a new academic or supervisory account.</p>
           
           <form onSubmit={(e) => { e.preventDefault(); handleAddFaculty(); }}>
+            {error && <p role="alert" className="mb-3 text-sm text-red-700">{error}</p>}
             <div className="space-y-3.5">
               <div>
                 <label className="block text-xs font-semibold text-gray-600 uppercase tracking-wide mb-1.5">Faculty ID</label>
@@ -409,7 +407,7 @@ export const FacultyManagement: React.FC<FacultyManagementProps> = ({ currentUse
                 <label className="block text-xs font-semibold text-gray-600 uppercase tracking-wide mb-1.5">Access Level</label>
                 <DropdownSelect
                   value={newFaculty.role}
-                  onChange={(e: React.ChangeEvent<HTMLSelectElement>) => setNewFaculty({...newFaculty, role: e.target.value as any})}
+                  onChange={(e: React.ChangeEvent<HTMLSelectElement>) => setNewFaculty({...newFaculty, role: e.target.value as Faculty["role"]})}
                   className="w-full px-3.5 py-2 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 text-sm bg-gray-50 focus:bg-white transition-colors"
                 >
                   <option value="teacher">Faculty (Instructor)</option>
@@ -449,10 +447,10 @@ export const FacultyManagement: React.FC<FacultyManagementProps> = ({ currentUse
             </div>
             </form>
           </div>
-        </ModalLayer>
+        </ModalDialog>}
 
         {/* Edit Faculty Modal */}
-        <ModalLayer open={showEditModal}>
+        {showEditModal && <ModalDialog title="Edit faculty" close={() => setShowEditModal(false)}>
           <div className={`bg-white rounded-2xl w-full max-w-md max-h-[90vh] overflow-y-auto p-5 sm:p-6 shadow-xl transition-transform ${showEditModal ? 'scale-100' : 'scale-95'}`}>
             <h2 className="text-lg sm:text-xl font-bold text-gray-900 mb-1">Edit Faculty Member</h2>
             <p className="text-xs sm:text-sm text-gray-500 mb-5">Modify account privileges and details.</p>
@@ -493,7 +491,7 @@ export const FacultyManagement: React.FC<FacultyManagementProps> = ({ currentUse
                 <label className="block text-xs font-semibold text-gray-600 uppercase tracking-wide mb-1.5">Access Level</label>
                 <DropdownSelect
                   value={editingFaculty.role}
-                  onChange={(e: React.ChangeEvent<HTMLSelectElement>) => setEditingFaculty({...editingFaculty, role: e.target.value as any})}
+                  onChange={(e: React.ChangeEvent<HTMLSelectElement>) => setEditingFaculty({...editingFaculty, role: e.target.value as Faculty["role"]})}
                   className="w-full px-3.5 py-2 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 text-sm bg-gray-50 focus:bg-white transition-colors"
                 >
                   <option value="teacher">Faculty (Instructor)</option>
@@ -533,10 +531,10 @@ export const FacultyManagement: React.FC<FacultyManagementProps> = ({ currentUse
               </div>
             </form>
             </div>
-        </ModalLayer>
+        </ModalDialog>}
 
         {/* Delete Faculty Modal */}
-        <ModalLayer open={showDeleteModal}>
+        {showDeleteModal && <ModalDialog title="Delete faculty" close={() => setShowDeleteModal(false)}>
           <div className={`bg-white rounded-2xl w-full max-w-sm max-h-[90vh] overflow-y-auto p-5 sm:p-6 shadow-xl transition-transform ${showDeleteModal ? 'scale-100' : 'scale-95'}`}>
             <div className="flex items-center gap-3 text-red-600 mb-3">
               <ShieldAlert size={24} className="shrink-0" />
@@ -562,10 +560,10 @@ export const FacultyManagement: React.FC<FacultyManagementProps> = ({ currentUse
               </button>
             </div>
           </div>
-        </ModalLayer>
+        </ModalDialog>}
 
         {/* Assignment Modal */}
-        <ModalLayer open={showAssignmentModal}>
+        {showAssignmentModal && <ModalDialog title="Assignment faculty" close={() => setShowAssignmentModal(false)}>
           <div className={`bg-white rounded-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto p-5 sm:p-6 shadow-xl transition-transform ${showAssignmentModal ? 'scale-100' : 'scale-95'}`}>
             <div className="flex items-center justify-between border-b border-gray-100 pb-4 mb-4">
               <div>
@@ -587,7 +585,7 @@ export const FacultyManagement: React.FC<FacultyManagementProps> = ({ currentUse
                   {assignments.length === 0 ? (
                     <p className="text-sm text-gray-500 italic p-3 bg-gray-50 rounded-xl border border-gray-100 text-center">No assignments yet.</p>
                   ) : (
-                    assignments.map((assignment: any) => (
+                    assignments.map(assignment => (
                       <div key={assignment.id} className="bg-white border border-gray-200 rounded-xl p-3 flex justify-between items-center shadow-sm">
                         <div>
                           <div className="font-semibold text-gray-900 text-sm">{assignment.subject?.name}</div>
@@ -627,7 +625,7 @@ export const FacultyManagement: React.FC<FacultyManagementProps> = ({ currentUse
                       className="w-full rounded-lg px-3 py-2"
                     >
                       <option value="">Select subject</option>
-                      {allSubjects.map((subject: any) => (
+                      {allSubjects.map(subject => (
                         <option key={subject.id} value={subject.id}>
                           {subject.code} - {subject.name}
                         </option>
@@ -703,7 +701,7 @@ export const FacultyManagement: React.FC<FacultyManagementProps> = ({ currentUse
               </div>
             </div>
           </div>
-        </ModalLayer>
+        </ModalDialog>}
 
         {/* Faculty Directory */}
         <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden flex flex-col">
@@ -741,7 +739,7 @@ export const FacultyManagement: React.FC<FacultyManagementProps> = ({ currentUse
             <div>
               {/* Mobile Card View (< md) */}
               <div className="grid grid-cols-1 gap-3 p-4 md:hidden">
-                {filteredFaculty.map((fac: any) => {
+                {filteredFaculty.map((fac: Faculty) => {
                   return (
                     <div key={fac.id} className="bg-gray-50/50 border border-gray-100 rounded-xl p-4 space-y-3 hover:border-gray-200 transition-colors">
                       <div className="flex items-start justify-between gap-2">
@@ -808,7 +806,7 @@ export const FacultyManagement: React.FC<FacultyManagementProps> = ({ currentUse
                     </tr>
                   </thead>
                   <tbody className="bg-white divide-y divide-gray-100">
-                    {filteredFaculty.map((fac: any) => {
+                    {filteredFaculty.map((fac: Faculty) => {
                       return (
                         <tr key={fac.id} className="hover:bg-gray-50/50 transition-colors">
                           <td className="px-6 py-4">

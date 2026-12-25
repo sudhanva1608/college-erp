@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
-import type { User } from '../types';
+
 import { BookOpen, Eye, EyeOff } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import API from '../services/api';
+import { signIn, apiMessage } from '../services/api';
+import type { Session } from '../services/session';
 
 interface LoginPageProps {
-  onLogin: (user: User) => void;
+  onLogin: (session: Session) => void;
   pageType: 'student' | 'faculty';
 }
 
@@ -21,17 +22,18 @@ const LoginPage: React.FC<LoginPageProps> = ({ onLogin, pageType }) => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading) return;
+    if (!userId.trim() || !password) {
+      setError('Enter your login ID and password.');
+      return;
+    }
     setLoading(true);
     setError('');
 
     try {
-      const response = await API.post('/auth/login', {
-        email: userId,
-        password,
-      });
-      const { token, user: loggedInUser } = response.data;
-      sessionStorage.setItem('token', token);
-      onLogin(loggedInUser);
+      const session = await signIn({ email: userId.trim(), password });
+      onLogin(session);
+      const loggedInUser = session.user;
 
       // Redirect based on role
       if (loggedInUser.role === 'dean' || loggedInUser.role === 'principal' || loggedInUser.role === 'hod') {
@@ -39,9 +41,8 @@ const LoginPage: React.FC<LoginPageProps> = ({ onLogin, pageType }) => {
       } else {
         navigate(`/${loggedInUser.role}/dashboard`, { replace: true });
       }
-    } catch (err: any) {
-      console.error('Login error:', err);
-      setError(err.response?.data?.error || 'Invalid credentials. Try a demo account below.');
+    } catch (err) {
+      setError(apiMessage(err, 'Invalid credentials. Try a demo account below.'));
     } finally {
       setLoading(false);
     }
@@ -50,7 +51,7 @@ const LoginPage: React.FC<LoginPageProps> = ({ onLogin, pageType }) => {
 
 
   return (
-    <div className="login-shell flex min-h-dvh flex-col lg:flex-row">
+    <div id="content" tabIndex={-1} className="login-shell flex min-h-dvh flex-col lg:flex-row">
       {/* Left panel */}
       <div className="hidden lg:flex flex-col justify-between w-1/2 p-16 text-white">
         <div className="flex items-center gap-3">
@@ -70,9 +71,9 @@ const LoginPage: React.FC<LoginPageProps> = ({ onLogin, pageType }) => {
           </p>
         </div>
 
-        <div className="text-white/40 text-sm">
+        <div className="text-white/70 text-sm">
           <p>© {new Date().getFullYear()} EduPortal · HNN College of Engineering</p>
-          <p className="mt-1.5 text-white/40">
+          <p className="mt-1.5 text-white/70">
             Designed and developed by{' '}
             <a
               href="https://prajwalnavada.is-a.dev/"
@@ -126,11 +127,11 @@ const LoginPage: React.FC<LoginPageProps> = ({ onLogin, pageType }) => {
 
             <form onSubmit={handleSubmit} className="space-y-3 sm:space-y-5">
               <div>
-                <label className="mb-1 block text-sm font-medium text-gray-700 sm:mb-1.5">
+                <label htmlFor="login-id" className="mb-1 block text-sm font-medium text-gray-700 sm:mb-1.5">
                   {pageType === 'student' ? 'Roll Number (USN)' : 'Faculty Email'}
                 </label>
                 <input
-                  type="text"
+                  id="login-id" autoComplete="username" type="text"
                   value={userId}
                   onChange={(e) => setUserId(pageType === 'student' ? e.target.value.toUpperCase() : e.target.value)}
                   placeholder={pageType === 'student' ? "e.g. 1HC24CS001" : "e.g. faculty@hnnce.in"}
@@ -140,10 +141,10 @@ const LoginPage: React.FC<LoginPageProps> = ({ onLogin, pageType }) => {
               </div>
 
               <div>
-                <label className="mb-1 block text-sm font-medium text-gray-700 sm:mb-1.5">Password</label>
+                <label htmlFor="login-password" className="mb-1 block text-sm font-medium text-gray-700 sm:mb-1.5">Password</label>
                 <div className="relative">
                   <input
-                    type={showPwd ? 'text' : 'password'}
+                    id="login-password" autoComplete="current-password" type={showPwd ? 'text' : 'password'}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="Enter your password"
@@ -162,7 +163,7 @@ const LoginPage: React.FC<LoginPageProps> = ({ onLogin, pageType }) => {
               </div>
 
               {error && (
-                <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-xl text-sm">
+                <div role="alert" className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-xl text-sm">
                   {error}
                 </div>
               )}
@@ -208,10 +209,10 @@ const LoginPage: React.FC<LoginPageProps> = ({ onLogin, pageType }) => {
   );
 };
 
-export const StudentLoginPage: React.FC<{ onLogin: (user: User) => void }> = ({ onLogin }) => {
+export const StudentLoginPage: React.FC<{ onLogin: (session: Session) => void }> = ({ onLogin }) => {
   return <LoginPage onLogin={onLogin} pageType="student" />;
 };
 
-export const FacultyLoginPage: React.FC<{ onLogin: (user: User) => void }> = ({ onLogin }) => {
+export const FacultyLoginPage: React.FC<{ onLogin: (session: Session) => void }> = ({ onLogin }) => {
   return <LoginPage onLogin={onLogin} pageType="faculty" />;
 };

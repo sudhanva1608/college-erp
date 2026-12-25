@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from 'vitest';
 import { formatCieMarkOutOf50, getCieMarkColorClass } from '../reportCieMarks';
 
 test('scales CIE marks to a score out of 50', () => {

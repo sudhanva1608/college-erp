@@ -1,17 +1,9 @@
-import { useEffect, useState } from 'react';
+import { announcements as loadAnnouncements } from '../../services/resources';
+import { useResource } from '../../hooks/useResource';
+import { ErrorState, LoadingState } from '../Feedback';
 import { CalendarDays, User } from 'lucide-react';
-import API from '../../services/api';
 import { sortAnnouncements } from '../../utils/announcements';
 
-interface Announcement {
-  id: number;
-  title: string;
-  body: string;
-  category: string;
-  date: string;
-  author: string;
-  pinned?: boolean;
-}
 
 const getCategoryIcon = (category: string) => {
   switch (category) {
@@ -28,31 +20,11 @@ const Calendar = () => <span className="text-green-600">📅</span>;
 const MessageCircle = () => <span className="text-gray-600">💬</span>;
 
 export const StudentAnnouncements: React.FC = () => {
-  const [announcements, setAnnouncements] = useState<Announcement[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<boolean>(false);
-
-  useEffect(() => {
-    const fetchAnnouncements = async () => {
-      try {
-        const res = await API.get('/announcements');
-        setAnnouncements(sortAnnouncements(res.data));
-        setError(false);
-      } catch (err: any) {
-        console.error(err);
-        setError(true);
-      } finally {
-        setLoading(false);
-      }
-    };
-    fetchAnnouncements();
-  }, []);
-
-  if (loading) {
-    return <div className="p-6 text-center text-gray-500 font-medium">Loading announcements...</div>;
-  }
-
-  if (error || announcements.length === 0) {
+  const { data, loading, error, retry } = useResource(loadAnnouncements, [], 'Unable to load announcements.');
+  if (loading) return <LoadingState />;
+  if (error) return <ErrorState message={error} retry={retry} />;
+  const announcements = sortAnnouncements(data);
+  if (announcements.length === 0) {
     return <div className="p-6 text-center text-gray-500">No announcements yet.</div>;
   }
 

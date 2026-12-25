@@ -1,3 +1,4 @@
+import { confirmAction } from '../services/notifications';
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -26,7 +27,7 @@ import {
   sortEventsByDate,
   toDateKey,
 } from '../utils/calendarUtils';
-import { parsePDFForEvents } from '../utils/pdfParser';
+const parsePDFForEvents = (file: File) => import('../utils/pdfParser').then(m => m.parsePDFForEvents(file));
 import { DropdownSelect } from './ui/DropdownSelect';
 import API from '../services/api';
 import {
@@ -188,9 +189,9 @@ export const AcademicCalendar: React.FC<AcademicCalendarProps> = ({
     setImportFeedback(null);
   };
 
-  const deleteEvent = (event: CalendarEvent) => {
+  const deleteEvent = async (event: CalendarEvent) => {
     if (!editableTypes.includes(event.type)) return;
-    if (!window.confirm(`Remove "${event.title}" from the academic calendar?`)) return;
+    if (!await confirmAction(`Remove "${event.title}" from the academic calendar?`)) return;
     persistEvents(events.filter((item) => item.date + item.title !== event.date + event.title));
     setImportFeedback(null);
   };

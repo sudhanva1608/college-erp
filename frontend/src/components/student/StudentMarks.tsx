@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
 import { TrendingUp, Award } from 'lucide-react';
-import API from '../../services/api';
+import { useResource } from '../../hooks/useResource';
+import { marks, type Marks } from '../../services/resources';
+import { ErrorState, LoadingState } from '../Feedback';
 
 function grade(pct: number) {
   if (pct >= 90) return { label: 'O', color: 'text-purple-700 bg-purple-100' };
@@ -12,38 +13,18 @@ function grade(pct: number) {
 }
 
 export const StudentMarks: React.FC = () => {
-  const [subjects, setSubjects] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const { data: subjects, loading, error, retry } = useResource(marks, [], 'Unable to load marks.');
 
-  useEffect(() => {
-    const fetchMarks = async () => {
-      try {
-        const res = await API.get('/marks/student');
-        setSubjects(res.data);
-      } catch (err: any) {
-        console.error(err);
-        setError('Failed to fetch marks records.');
-      } finally {
-        setLoading(false);
-      }
-    };
-    fetchMarks();
-  }, []);
 
-  if (loading) {
-    return <div className="p-6 text-center text-gray-500 font-medium">Loading internal marks...</div>;
-  }
-
-  if (error) {
-    return <div className="p-6 text-center text-red-500 font-medium">{error}</div>;
-  }
+  if (loading) return <LoadingState />;
+  if (error) return <ErrorState message={error} retry={retry} />;
+  if (!subjects.length) return <p role="status" className="p-6">No marks records yet.</p>
 
   const getAssessmentMarks = (assessmentName: string) => {
     const values = subjects
       .flatMap((sub) => sub.assessments ?? [])
-      .filter((ass: any) => ass && typeof ass.name === 'string' && ass.name.toLowerCase() === assessmentName.toLowerCase())
-      .map((ass: any) => ass.marks)
+      .filter((ass) => ass && typeof ass.name === 'string' && ass.name.toLowerCase() === assessmentName.toLowerCase())
+      .map((ass) => ass.marks)
       .filter((marks: unknown) => marks !== null && marks !== undefined)
       .map((marks: unknown) => Number(marks))
       .filter((value) => Number.isFinite(value));
@@ -57,9 +38,9 @@ export const StudentMarks: React.FC = () => {
   const cieAverage = cie1Marks !== null && cie2Marks !== null
     ? ((cie1Marks + cie2Marks) / 2).toFixed(1)
     : null;
-  const getAssessment = (subject: any, name: string) =>
-    subject.assessments?.find((assessment: any) => assessment.name.toLowerCase() === name.toLowerCase());
-  const getSubjectTotal = (subject: any) => {
+  const getAssessment = (subject: Marks, name: string) =>
+    subject.assessments?.find((assessment) => assessment.name.toLowerCase() === name.toLowerCase());
+  const getSubjectTotal = (subject: Marks) => {
     const cie1 = getAssessment(subject, 'CIE1');
     const cie2 = getAssessment(subject, 'CIE2');
     if (cie1?.marks == null || cie2?.marks == null) return null;

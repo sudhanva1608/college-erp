@@ -2,7 +2,7 @@ import React from 'react';
 import { BookOpen, LogOut, ChevronRight } from 'lucide-react';
 import type { User } from '../types';
 
-interface NavItem {
+export interface NavItem {
   icon: React.ReactNode;
   label: string;
   id: string;
@@ -40,7 +40,7 @@ export const Sidebar: React.FC<Props> = ({ user, items, active, onNavigate, onLo
         </div>
         <div>
           <div className="text-white font-semibold text-sm leading-tight">EduPortal</div>
-          <div className="text-white/40 text-xs">{user.role === 'student' ? 'Student' : user.role === 'teacher' ? 'Faculty' : 'Supervisor Faculty'} Portal</div>
+          <div className="text-white/70 text-xs">{user.role === 'student' ? 'Student' : user.role === 'teacher' ? 'Faculty' : 'Supervisor Faculty'} Portal</div>
         </div>
       </button>
 
@@ -48,7 +48,7 @@ export const Sidebar: React.FC<Props> = ({ user, items, active, onNavigate, onLo
       <nav className="min-h-0 flex-1 overflow-y-auto px-3 py-2 sm:py-3 space-y-1">
         {items.map((item) => (
           <button
-            key={item.id}
+            key={item.id} aria-current={active === item.id ? "page" : undefined}
             onClick={() => onNavigate(item.id)}
             className={`w-full min-h-11 flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium text-left group ${
               active === item.id
@@ -78,7 +78,7 @@ export const Sidebar: React.FC<Props> = ({ user, items, active, onNavigate, onLo
           </div>
           <div className="min-w-0">
             <div className="text-white text-sm font-medium truncate">{user.name}</div>
-            <div className="text-white/40 text-xs truncate">{displayEmail}</div>
+            <div className="text-white/70 text-xs truncate">{displayEmail}</div>
           </div>
         </div>
         <button

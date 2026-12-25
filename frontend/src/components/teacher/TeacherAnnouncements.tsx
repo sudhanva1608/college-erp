@@ -1,28 +1,17 @@
+import { teachingSubjects, type TeachingSubject } from '../../services/resources';
+import { announcements as loadAnnouncements, type Announcement } from '../../services/resources';
+import { notify, confirmAction } from '../../services/notifications';
 import * as React from 'react';
 import { Save, Calendar, Info, MessageCircle, User, FileText, Trash2 } from 'lucide-react';
 import API from '../../services/api';
 import { sortAnnouncements } from '../../utils/announcements';
 import { DropdownSelect } from '../ui/DropdownSelect';
 
-interface Announcement {
-  id: number;
-  title: string;
-  body: string;
-  category: string;
-  date: string;
-  author: string;
-  canDelete?: boolean;
-}
 
-interface SubjectItem {
-  code: string;
-  name: string;
-  classGroup: string;
-}
 
 export const TeacherAnnouncements: React.FC = () => {
   const [announcements, setAnnouncements] = React.useState<Array<Announcement>>([]);
-  const [subjects, setSubjects] = React.useState<Array<SubjectItem>>([]);
+  const [subjects, setSubjects] = React.useState<Array<TeachingSubject>>([]);
   const [newAnnouncement, setNewAnnouncement] = React.useState({
     title: '',
     body: '',
@@ -37,13 +26,13 @@ export const TeacherAnnouncements: React.FC = () => {
     const fetchData = async () => {
       try {
         const [annRes, subjRes] = await Promise.all([
-          API.get('/announcements'),
-          API.get('/timetable/teacher-subjects')
+          loadAnnouncements(),
+          teachingSubjects()
         ]);
-        setAnnouncements(sortAnnouncements(annRes.data));
-        setSubjects(subjRes.data);
-      } catch (err) {
-        console.error('Error fetching announcements/subjects:', err);
+        setAnnouncements(sortAnnouncements(annRes));
+        setSubjects(subjRes);
+      } catch {
+        notify('Unable to load announcements or assigned subjects.', 'error');
       } finally {
         setLoading(false);
       }
@@ -53,7 +42,11 @@ export const TeacherAnnouncements: React.FC = () => {
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (!newAnnouncement.title.trim() || !newAnnouncement.body.trim()) return;
+    if (saving) return;
+    if (!newAnnouncement.title.trim() || !newAnnouncement.body.trim()) {
+      notify('Enter an announcement title and message.');
+      return;
+    }
 
     setSaving(true);
     try {
@@ -67,20 +60,20 @@ export const TeacherAnnouncements: React.FC = () => {
       });
     } catch (err) {
       console.error('Error creating announcement:', err);
-      alert('Failed to publish announcement.');
+      notify('Failed to publish announcement.', 'error');
     } finally {
       setSaving(false);
     }
   };
 
   const handleDelete = async (id: number) => {
-    if (!window.confirm('Delete this announcement?')) return;
+    if (!await confirmAction('Delete this announcement?')) return;
     try {
       await API.delete(`/announcements/${id}`);
       setAnnouncements(prev => prev.filter(a => a.id !== id));
     } catch (err) {
       console.error('Error deleting announcement:', err);
-      alert('Failed to delete announcement.');
+      notify('Failed to delete announcement.', 'error');
     }
   };
 

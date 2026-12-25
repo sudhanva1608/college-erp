@@ -130,7 +130,7 @@ SET default_table_access_method = heap;
 --
 
 CREATE TABLE public."AdminUpload" (
-    id text NOT NULL,
+id text NOT NULL,
     title text NOT NULL,
     description text,
     "fileName" text NOT NULL,

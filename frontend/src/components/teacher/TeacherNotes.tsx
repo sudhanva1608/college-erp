@@ -1,3 +1,6 @@
+import { ErrorState } from '../Feedback';
+import { notes as loadNotes, type Note } from '../../services/resources';
+import { notify, confirmAction } from '../../services/notifications';
 import React, { useState, useEffect } from 'react';
 import {
   Upload,
@@ -8,8 +11,10 @@ import type { User } from '../../types';
 import API from '../../services/api';
 
 export const TeacherNotes: React.FC<{ user: User }> = ({ user }) => {
-  const [notes, setNotes] = useState<Array<any>>([]);
+  const [notes, setNotes] = useState<Note[]>([]);
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [uploading, setUploading] = useState(false);
   const [form, setForm] = useState({
     title: '',
@@ -20,18 +25,22 @@ export const TeacherNotes: React.FC<{ user: User }> = ({ user }) => {
 
   // Load notes from backend
   useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setFailed(false);
     const fetchNotes = async () => {
       try {
-        const res = await API.get('/notes');
-        setNotes(res.data);
-      } catch (e) {
-        console.error('Failed to parse notes:', e);
+        const res = await loadNotes();
+        if (active) setNotes(res);
+      } catch {
+        if (active) setFailed(true);
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     };
     fetchNotes();
-  }, []);
+    return () => { active = false; };
+  }, [attempt]);
 
   // Handle file change
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -59,11 +68,11 @@ export const TeacherNotes: React.FC<{ user: User }> = ({ user }) => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.title.trim()) {
-      alert('Please enter a title');
+      notify('Please enter a title', 'warning');
       return;
     }
     if (!form.file) {
-      alert('Please select a file to upload');
+      notify('Please select a file to upload', 'warning');
       return;
     }
 
@@ -87,7 +96,7 @@ export const TeacherNotes: React.FC<{ user: User }> = ({ user }) => {
       if (fileInput) fileInput.value = '';
     } catch (err) {
       console.error('Error uploading note:', err);
-      alert('Failed to upload note. Please try again.');
+      notify('Failed to upload note. Please try again.', 'error');
     } finally {
       setUploading(false);
     }
@@ -95,16 +104,17 @@ export const TeacherNotes: React.FC<{ user: User }> = ({ user }) => {
 
   // Delete note (teacher only)
   const handleDelete = async (id: string) => {
-    if (!window.confirm('Delete this note?')) return;
+    if (!await confirmAction('Delete this note?')) return;
     try {
       await API.delete(`/notes/${id}`);
       setNotes(prev => prev.filter(n => n.id !== id));
     } catch (err) {
       console.error('Error deleting note:', err);
-      alert('Failed to delete note. Please try again.');
+      notify('Failed to delete note. Please try again.', 'error');
     }
   };
 
+  if (failed) return <ErrorState message="Unable to load notes." retry={() => setAttempt(n => n + 1)} />;
   if (loading) {
     return <div className="p-6 text-center text-gray-500 font-medium">Loading study notes...</div>;
   }
@@ -225,7 +235,7 @@ export const TeacherNotes: React.FC<{ user: User }> = ({ user }) => {
                         onClick={() => {
                           const a = document.createElement('a');
                           a.href = note.fileBase64;
-                          a.download = note.fileName;
+                          a.download = note.fileName || 'note';
                           document.body.appendChild(a);
                           a.click();
                           document.body.removeChild(a);

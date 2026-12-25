@@ -1,9 +1,10 @@
+import { subjects as loadSubjects } from '../../services/resources';
 import React, { useState, useEffect } from 'react';
 import {
   BookOpen, Plus, Save, ClipboardList, Search,
   ChevronLeft, ChevronRight, Edit2, X, Loader2, CheckCircle2, AlertCircle
 } from 'lucide-react';
-import API from '../../services/api';
+import API, { apiMessage } from '../../services/api';
 import { DropdownSelect } from '../ui/DropdownSelect';
 
 interface SubjectItem {
@@ -59,9 +60,9 @@ export const SubjectManagement: React.FC = () => {
   const fetchSubjects = async () => {
     try {
       setLoading(true);
-      const res = await API.get('/subjects');
-      setSubjects(res.data || []);
-    } catch (err: any) {
+      const res = await loadSubjects();
+      setSubjects(res || []);
+    } catch (err) {
       console.error('Failed to fetch subjects:', err);
     } finally {
       setLoading(false);
@@ -100,8 +101,8 @@ export const SubjectManagement: React.FC = () => {
         type: 'STANDALONE'
       });
       fetchSubjects();
-    } catch (err: any) {
-      const errMsg = err.response?.data?.error || 'Unable to save subject details.';
+    } catch (err) {
+      const errMsg = apiMessage(err, 'Unable to save subject details.');
       showNotification(errMsg, 'error');
     }
   };
@@ -136,8 +137,8 @@ export const SubjectManagement: React.FC = () => {
       setEditingSubject(null);
       setShowSchemaConfirmModal(false);
       fetchSubjects();
-    } catch (err: any) {
-      const errMsg = err.response?.data?.error || 'Unable to update subject.';
+    } catch (err) {
+      const errMsg = apiMessage(err, 'Unable to update subject.');
       setEditError(errMsg);
       setShowSchemaConfirmModal(false);
     } finally {

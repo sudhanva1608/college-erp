@@ -1,10 +1,9 @@
-import React, { useState, useEffect } from 'react';
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
-import { saveAs } from 'file-saver';
-import * as docx from 'docx';
+import { exportReport } from '../../utils/reportExport';
+import { notify } from '../../services/notifications';
+import React, { useState, useEffect, useRef } from 'react';
+import { semesters, students, subjects as loadSubjects } from '../../services/resources';
 import { AlertTriangle, Download, FileText, RefreshCw, Loader } from 'lucide-react';
-import API from '../../services/api';
+import API, { apiMessage } from '../../services/api';
 import { PROGRAM_LABELS, STUDENT_PROGRAMS, type StudentProgram } from '../../constants/program';
 import { DropdownSelect } from '../ui/DropdownSelect';
 
@@ -35,20 +34,6 @@ interface ReportStudent {
 
 interface Props {}
 
-interface SemesterRecord {
-  id: string;
-  status: string;
-}
-
-interface EnrolledStudent {
-  enrollments?: Array<{ semesterId: string; semesterNumber: number }>;
-}
-
-interface SubjectOption {
-  code: string;
-  name: string;
-}
-
 export const BacklogsManagement: React.FC<Props> = () => {
   const [data, setData] = useState<ReportStudent[]>([]);
   const [loading, setLoading] = useState<boolean>(false);
@@ -67,16 +52,16 @@ export const BacklogsManagement: React.FC<Props> = () => {
   const fetchSemesterOptions = async () => {
     try {
       const [semesterResponse, studentResponse, subjectResponse] = await Promise.all([
-        API.get('/semesters'),
-        API.get('/auth/users?role=student'),
-        API.get('/subjects')
+        semesters(),
+        students(),
+        loadSubjects()
       ]);
-      const subjects = Array.isArray(subjectResponse.data) ? subjectResponse.data as SubjectOption[] : [];
+      const subjects = subjectResponse;
       setSubjectNames(Object.fromEntries(subjects.map((subject) => [subject.code.toUpperCase(), subject.name])));
-      const activeSemester = (semesterResponse.data as SemesterRecord[]).find(semester => semester.status === 'ACTIVE');
+      const activeSemester = semesterResponse.find(semester => semester.status === 'ACTIVE');
       const activeSemesterNumbers = new Set<number>();
       if (activeSemester) {
-        (studentResponse.data as EnrolledStudent[]).forEach(student => {
+        studentResponse.forEach(student => {
           const enrollment = student.enrollments?.find(item => item.semesterId === activeSemester.id);
           if (enrollment?.semesterNumber) activeSemesterNumbers.add(enrollment.semesterNumber);
         });
@@ -96,8 +81,11 @@ export const BacklogsManagement: React.FC<Props> = () => {
   };
 
   // Fetch backlogs report (using the verge-of-backlog endpoint but displaying actual backlog data)
+  const requestId = useRef(0);
   const fetchBacklogsReport = async (e?: React.MouseEvent) => {
+    const request = ++requestId.current;
     if (e) {
+      setData([]);
       setHasSearched(true);
     }
     setLoading(true);
@@ -109,13 +97,14 @@ export const BacklogsManagement: React.FC<Props> = () => {
       if (filters.classGroup) queryParams.append('classGroup', filters.classGroup);
       // Always show students with backlogs when generating report
       queryParams.append('hasBacklogs', 'yes');
-      const response = await API.get(`/reports/verge-of-backlog?${queryParams.toString()}`);
+      const response = await API.get<ReportStudent[]>(`/reports/verge-of-backlog?${queryParams.toString()}`);
+      if (request !== requestId.current) return;
       setData(response.data || []);
-    } catch (err: any) {
-      console.error('Error fetching backlogs report:', err);
-      setError(err.response?.data?.error || 'Failed to load backlogs data');
+    } catch (err) {
+      if (request !== requestId.current) return;
+      setError(apiMessage(err, 'Failed to load backlogs data'));
     } finally {
-      setLoading(false);
+      if (request === requestId.current) setLoading(false);
     }
   };
 
@@ -165,19 +154,9 @@ export const BacklogsManagement: React.FC<Props> = () => {
 
   // Extract all unique subject codes for table headers
   // Export to PDF
-  const exportToPDF = () => {
-    if (displayedData.length === 0) {
-      setError('Generate a backlogs report with results before exporting.');
-      return;
-    }
-    const doc = new jsPDF('landscape');
-    doc.setFontSize(16);
-    doc.text(`Backlogs Report`, 14, 22);
-    doc.setFontSize(10);
-    doc.text(`Generated on: ${new Date().toLocaleDateString()}`, 14, 30);
-
-    let head: any[] = [];
-    let tableData: any[] = [];
+  const download = async (format: 'pdf' | 'docx') => {
+    let head: string[][] = [];
+    let tableData: (string | number)[][] = [];
 
     head = [['ID', 'Name', 'Current Sem', 'Section', '# Backlogs', 'Backlog Subjects']];
     tableData = displayedData.map(s => [
@@ -189,56 +168,22 @@ export const BacklogsManagement: React.FC<Props> = () => {
       formatBacklogSubjects(s.backlogSubjects).join(', ') || '-'
     ]);
 
-    autoTable(doc, {
-      startY: 40,
-      head,
-      body: tableData,
-      theme: 'grid',
-      headStyles: { fillColor: [255, 255, 255], textColor: [0, 0, 0], fontStyle: 'bold', lineColor: [0, 0, 0], lineWidth: 0.1 },
-      bodyStyles: { textColor: [0, 0, 0], fillColor: [255, 255, 255] },
-      styles: { lineColor: [0, 0, 0], lineWidth: 0.1 }
-    });
-
-    doc.save(`backlogs-report.pdf`);
-  };
-
-  const exportToWord = async () => {
-    if (displayedData.length === 0) {
-      setError('Generate a backlogs report with results before exporting.');
-      return;
-    }
-
-    const createCell = (text: any) => new docx.TableCell({ children: [new docx.Paragraph({ text: String(text ?? '-') })] });
-
-    const tableRows = displayedData.map((student: any) => {
-      let cells = [
-        createCell(student.email ? student.email.toUpperCase() : '-'),
-        createCell(student.name),
-        createCell(student.currentSemester || '-'),
-        createCell(student.classGroup || '-'),
-        createCell(student.numberOfBacklogs),
-        createCell(formatBacklogSubjects(student.backlogSubjects).join(', ') || '-')
-      ];
-
-      return new docx.TableRow({ children: cells });
-    });
-
-    const doc = new docx.Document({
-      sections: [{
-        properties: {},
-        children: [
-          new docx.Paragraph({ text: `Backlogs Report`, heading: docx.HeadingLevel.HEADING_1 }),
-          new docx.Table({ rows: tableRows })
-        ]
-      }]
-    });
-
-    const blob = await docx.Packer.toBlob(doc);
-    saveAs(blob, `backlogs-report.docx`);
+    await exportReport({
+      title: 'Backlogs Report',
+      filename: 'backlogs-report',
+      headers: head[0],
+      rows: tableData,
+    }, format);
   };
 
   const handleFilterChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
     const { name, value } = e.target;
+    if (name !== 'semesterNumber') {
+      requestId.current++;
+      setData([]);
+      setLoading(false);
+      setHasSearched(false);
+    }
     setFilters(prev => ({ ...prev, [name]: value }));
   };
 
@@ -352,10 +297,10 @@ export const BacklogsManagement: React.FC<Props> = () => {
               <RefreshCw size={16} className={loading ? 'animate-spin' : ''} />
               {loading ? 'Loading...' : 'Generate Backlogs Report'}
             </button>
-            <button onClick={exportToPDF} disabled={displayedData.length === 0} title={displayedData.length === 0 ? 'Generate a report first' : 'Export the current backlogs report'} className="glossy-action inline-flex h-11 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-blue-300 bg-blue-100 px-4 py-2.5 text-sm font-semibold text-blue-800 shadow-sm hover:bg-blue-200 transition-colors disabled:cursor-not-allowed disabled:opacity-50">
+            <button onClick={() => download('pdf').catch(() => notify('Unable to export this report.', 'error'))} disabled={displayedData.length === 0} title={displayedData.length === 0 ? 'Generate a report first' : 'Export the current backlogs report'} className="glossy-action inline-flex h-11 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-blue-300 bg-blue-100 px-4 py-2.5 text-sm font-semibold text-blue-800 shadow-sm hover:bg-blue-200 transition-colors disabled:cursor-not-allowed disabled:opacity-50">
               <Download size={16} /> PDF
             </button>
-            <button onClick={exportToWord} disabled={displayedData.length === 0} title={displayedData.length === 0 ? 'Generate a report first' : 'Export the current backlogs report'} className="glossy-action inline-flex h-11 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-green-300 bg-green-100 px-4 py-2.5 text-sm font-semibold text-green-800 shadow-sm hover:bg-green-200 transition-colors disabled:cursor-not-allowed disabled:opacity-50">
+            <button onClick={() => download('docx').catch(() => notify('Unable to export this report.', 'error'))} disabled={displayedData.length === 0} title={displayedData.length === 0 ? 'Generate a report first' : 'Export the current backlogs report'} className="glossy-action inline-flex h-11 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-green-300 bg-green-100 px-4 py-2.5 text-sm font-semibold text-green-800 shadow-sm hover:bg-green-200 transition-colors disabled:cursor-not-allowed disabled:opacity-50">
               <FileText size={16} /> Word
             </button>
           </div>
@@ -377,7 +322,7 @@ export const BacklogsManagement: React.FC<Props> = () => {
                     const fileInput = document.getElementById('gradecard-upload') as HTMLInputElement;
                     const files = Array.from(fileInput?.files || []);
                     if (files.length === 0) {
-                      alert('Please select at least one file first.');
+                      notify('Please select at least one file first.', 'warning');
                       return;
                     }
 
@@ -394,14 +339,14 @@ export const BacklogsManagement: React.FC<Props> = () => {
                         gradecardData: { students: uploadRes.data.students }
                       });
 
-                      alert(processRes.data.message || `Successfully processed ${processRes.data.processedStudents.length} student records with backlogs!`);
+                      notify(processRes.data.message || `Successfully processed ${processRes.data.processedStudents.length} student records with backlogs!`, 'success');
                       // Reset file input
                       fileInput.value = '';
                       // Refresh the report
                       fetchBacklogsReport();
-                    } catch (err: any) {
+                    } catch (err) {
                       console.error('Error uploading gradecard:', err);
-                      alert(err.response?.data?.error || 'Failed to upload gradecard. Please try again.');
+                      notify(apiMessage(err, 'Failed to upload gradecard. Please try again.'), 'error');
                     } finally {
                       setLoading(false);
                     }
@@ -427,7 +372,7 @@ export const BacklogsManagement: React.FC<Props> = () => {
           </div>
         )}
 
-        <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden overflow-x-auto pb-4">
+        <div tabIndex={0} role="region" aria-label="Backlogs report" className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden overflow-x-auto pb-4">
           {loading ? (
             <div className="text-center py-12">
 
